@@ -11,10 +11,10 @@ services:
       - key: HOST
         value: 0.0.0.0
       - key: ADMIN_KEY
-        generateValue: true
+        value: bloxpk-admin
       - key: LEMON_CHECKOUT_URL
-        sync: false
+        value: ""
       - key: LEMON_WEBHOOK_SECRET
-        sync: false
+        value: ""
       - key: DISCORD_WEBHOOK_URL
-        sync: false
+        value: ""
