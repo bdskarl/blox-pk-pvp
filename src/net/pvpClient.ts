@@ -2,6 +2,7 @@ import { AdAnalyticsSummary, AdBoardSlot, Direction, KickOutcome, LeaderboardEnt
 
 export interface ServerProfile {
   name: string;
+  country?: string;
   elo: number;
   streak: number;
   wins: number;
@@ -14,6 +15,7 @@ export interface ServerProfile {
 
 export interface ServerOpponent {
   name: string;
+  country?: string;
   elo: number;
   streak: number;
   motto: string;
@@ -162,24 +164,24 @@ export class PvpClient {
     }
   }
 
-  public hello(name: string, motto: string) {
-    this.sendRaw({ type: 'hello', name, motto });
+  public hello(name: string, motto: string, country: string) {
+    this.sendRaw({ type: 'hello', name, motto, country });
   }
 
-  public quickMatch(name: string, motto: string) {
-    this.sendRaw({ type: 'quick_match', name, motto });
+  public quickMatch(name: string, motto: string, country: string) {
+    this.sendRaw({ type: 'quick_match', name, motto, country });
   }
 
   public cancelMatch() {
     this.sendRaw({ type: 'cancel_match' });
   }
 
-  public createRoom(name: string, motto: string) {
-    this.sendRaw({ type: 'create_room', name, motto });
+  public createRoom(name: string, motto: string, country: string) {
+    this.sendRaw({ type: 'create_room', name, motto, country });
   }
 
-  public joinRoom(code: string, name: string, motto: string) {
-    this.sendRaw({ type: 'join_room', code, name, motto });
+  public joinRoom(code: string, name: string, motto: string, country: string) {
+    this.sendRaw({ type: 'join_room', code, name, motto, country });
   }
 
   public sendPick(direction: Direction, lock: boolean) {
