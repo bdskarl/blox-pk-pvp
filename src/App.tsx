@@ -893,17 +893,17 @@ export default function App() {
                     onClick={() => handlePickDirection(dir)}
                     data-testid={`dir-${dir}`}
                   >
-                    <span style={{ fontSize: 22 }}>{dirArrow(dir)}</span>
+                    <span style={{ fontSize: 20 }}>{dirArrow(dir)}</span>
                     <span>
                       {dirLabels[dir]} {playerRole === 'kicker' ? t.shoot : t.dive}
                     </span>
-                    <span style={{ fontSize: 11, opacity: 0.72 }}>{keyHint}</span>
+                    <span className="dir-key-hint" style={{ fontSize: 11, opacity: 0.72 }}>{keyHint}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="lock-btn-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, width: '100%' }}>
               <button
                 className="blox-btn lock-btn"
                 disabled={!selectedScreenDir || playerLocked}
