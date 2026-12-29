@@ -5,7 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { RankingStore } from './store.mjs';
-import { AdStore, SLOT_PRICING, notifyDiscord, verifyLemonSqueezySignature } from './adStore.mjs';
+import {
+  AdStore,
+  SLOT_PRICING,
+  extractPaidWebhookInfo,
+  notifyDiscord,
+  verifyMoRWebhookSignature,
+} from './adStore.mjs';
 import { createServerBot, getBotTaunt, pickBotWorldMove } from './botEngine.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,7 +20,7 @@ const DIST_DIR = path.resolve(__dirname, '../dist');
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
 const ADMIN_KEY = process.env.ADMIN_KEY || 'bloxpk-admin';
-const LEMON_WEBHOOK_SECRET = process.env.LEMON_WEBHOOK_SECRET || '';
+const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || '';
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || '';
 const TURN_SECONDS = 10;
 const BASE_ROUNDS = 5;
@@ -602,30 +608,27 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      // === GLOBAL PAYMENT WEBHOOK (Lemon Squeezy MoR — Cards / Apple Pay / PayPal) ===
-      if (url.pathname === '/api/webhooks/lemonsqueezy' && req.method === 'POST') {
+      // === UNIVERSAL GLOBAL MoR PAYMENT WEBHOOK (Polar.sh / Creem.io / Paddle) ===
+      if (url.pathname === '/api/webhooks/payment' && req.method === 'POST') {
         const rawBody = await readRawBody(req);
-        const sig = String(req.headers['x-signature'] || '');
-        if (!verifyLemonSqueezySignature(rawBody, sig, LEMON_WEBHOOK_SECRET)) {
+        if (!verifyMoRWebhookSignature(rawBody, req.headers, PAYMENT_WEBHOOK_SECRET)) {
           res.statusCode = 401;
           res.end(JSON.stringify({ error: 'Invalid webhook signature' }));
           return;
         }
         const event = JSON.parse(rawBody || '{}');
-        const eventName = event?.meta?.event_name;
-        const subId = event?.meta?.custom_data?.submission_id;
-        const orderId = event?.data?.id || '';
-        if (eventName === 'order_created' && subId) {
-          const paidSub = adStore.markSubmissionPaid(subId, orderId);
+        const info = extractPaidWebhookInfo(event);
+        if (info.paid && info.submissionId) {
+          const paidSub = adStore.markSubmissionPaid(info.submissionId, info.orderId, info.provider);
           if (paidSub) {
             broadcastServerState();
             notifyDiscord(
               DISCORD_WEBHOOK_URL,
-              `💰 **PAID via Lemon Squeezy!**\nBrand: **${paidSub.brandName}** ($${paidSub.totalPriceUsd} / ${paidSub.days}d)\nOrder: \`${orderId}\` · Ready for 1-click Admin Approval!`,
+              `💰 **PAID via ${info.provider.toUpperCase()}!**\nBrand: **${paidSub.brandName}** ($${paidSub.totalPriceUsd} / ${paidSub.days}d)\nSlot: ${paidSub.slotLabel}\nOrder: \`${info.orderId}\` · Ready for 1-click Admin Approval!`,
             );
           }
         }
-        res.end(JSON.stringify({ received: true }));
+        res.end(JSON.stringify({ received: true, parsed: info }));
         return;
       }
 
