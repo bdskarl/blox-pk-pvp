@@ -1,16 +1,29 @@
 import { Direction } from './types';
 
-export type Lang = 'en' | 'ko';
+export type Lang = 'en' | 'vi' | 'ko';
 
 export function detectInitialLang(): Lang {
+  if (typeof window !== 'undefined') {
+    const param = new URLSearchParams(window.location.search).get('lang')?.toLowerCase();
+    if (param === 'en' || param === 'vi' || param === 'ko') {
+      try {
+        localStorage.setItem('bloxpk_lang', param);
+      } catch {
+        // ignore
+      }
+      return param;
+    }
+  }
   try {
     const saved = localStorage.getItem('bloxpk_lang');
-    if (saved === 'en' || saved === 'ko') return saved;
+    if (saved === 'en' || saved === 'vi' || saved === 'ko') return saved;
   } catch {
     // ignore
   }
-  if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('ko')) {
-    return 'ko';
+  if (typeof navigator !== 'undefined') {
+    const nl = navigator.language?.toLowerCase() || '';
+    if (nl.startsWith('vi')) return 'vi';
+    if (nl.startsWith('ko')) return 'ko';
   }
   return 'en';
 }
@@ -24,6 +37,14 @@ export const TAUNTS_BY_LANG: Record<Lang, Array<{ id: string; text: string }>> =
     { id: 't5', text: 'Nice bluff 🤔' },
     { id: 't6', text: 'Scared? 🧤' },
   ],
+  vi: [
+    { id: 't1', text: 'Sút góc trái nhé 😏' },
+    { id: 't2', text: 'Đóng giữa luôn! 🔥' },
+    { id: 't3', text: 'Góc phải trống kìa 👀' },
+    { id: 't4', text: 'Bắt bài rồi haha 🧠' },
+    { id: 't5', text: 'Lừa tình à? 🤔' },
+    { id: 't6', text: 'Run tay chưa? 🧤' },
+  ],
   ko: [
     { id: 't1', text: '왼쪽 꽂는다 😏' },
     { id: 't2', text: '가운데 정면승부! 🔥' },
@@ -36,6 +57,7 @@ export const TAUNTS_BY_LANG: Record<Lang, Array<{ id: string; text: string }>> =
 
 export const DIR_LABEL_BY_LANG: Record<Lang, Record<Direction, string>> = {
   en: { left: 'Left', center: 'Center', right: 'Right' },
+  vi: { left: 'Trái', center: 'Giữa', right: 'Phải' },
   ko: { left: '왼쪽', center: '가운데', right: '오른쪽' },
 };
 
@@ -83,6 +105,50 @@ export const UI_TEXT = {
     cancelMatch: 'Cancel',
     roundLabel: (r: number, base: number, sd: boolean) =>
       sd ? `Sudden Death #${r}` : `Round ${r} / ${base}`,
+  },
+  vi: {
+    adMarketBtn: 'Đặt Biển LED',
+    liveOnline: (n: number) => `TRỰC TIẾP · ${n} Online`,
+    reconnecting: 'Đang kết nối lại...',
+    kickerRole: '⚽ LƯỢT SÚT — Chọn góc & đánh lừa thủ môn!',
+    keeperRole: '🧤 LƯỢT BẮT — Đọc vị đối thủ & đổ người!',
+    oppLocked: '⚡ Đối thủ đã chốt!',
+    oppThinking: 'Đối thủ đang cân não... 👀',
+    patternTitle: '🧠 Thói quen đối thủ (Góc nhìn của bạn)',
+    samples: (n: number) => `${n} lượt`,
+    oppDiveTendency: (name: string) => `Xu hướng đổ người của ${name}`,
+    oppKickTendency: (name: string) => `Xu hướng sút của ${name}`,
+    recentFive: '5 lượt gần nhất',
+    firstMatchData: 'Đang thu thập dữ liệu trận đầu...',
+    myExposedPattern: 'Thói quen bạn đang lộ',
+    shoot: 'Sút',
+    dive: 'Bắt',
+    lockedWaiting: 'Đã chốt! Đang chờ đối thủ...',
+    lockDir: (dir: string) => `Chốt ${dir} (Space)`,
+    pickPrompt: 'Chọn hướng (được đổi thoải mái trong 10s)',
+    lobbyTag: 'ĐÁ LUÂN LƯU 3D PvP · ĐẤU TRÍ 1v1',
+    lobbySub1: 'Trái · Giữa · Phải — Thuần đấu trí tâm lý 10 giây!',
+    lobbySub2: 'Lộ thói quen đối thủ, đấu PvP trực tuyến & phòng solo bạn bè (không cần tải).',
+    nicknameLabel: 'Tên người chơi',
+    mottoLabel: 'Khẩu hiệu Top 1 Bảng LED',
+    quickMatch: 'Tìm Trận PvP Nhanh',
+    createRoom: 'Tạo Phòng Solo Bạn',
+    joinPlaceholder: 'Nhập mã phòng bạn bè (vd: AB12C)',
+    joinBtn: 'Vào Phòng',
+    rankingTitle: 'Bảng Xếp Hạng Thế Giới',
+    allTimeTab: '🏆 Top ELO Toàn Cầu',
+    dailyTab: '🔥 Top Thắng Hôm Nay',
+    adMarketBannerBtn: 'Đặt Biển Quảng Cáo LED Sân Vận Động ($7/ngày~)',
+    rematch: 'Đá Trận Mới',
+    backLobby: 'Sảnh / BXH',
+    winTitle: 'CHIẾN THẮNG!',
+    winForfeit: 'ĐỐI THỦ THOÁT · THẮNG!',
+    loseTitle: 'THẤT BẠI!',
+    sponsorVisit: 'Xem ngay',
+    sponsorBook: 'Đặt biển',
+    cancelMatch: 'Hủy tìm trận',
+    roundLabel: (r: number, base: number, sd: boolean) =>
+      sd ? `Cái Chết Bất Ngờ #${r}` : `Lượt ${r} / ${base}`,
   },
   ko: {
     adMarketBtn: '광고판 마켓',
