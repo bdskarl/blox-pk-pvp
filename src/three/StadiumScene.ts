@@ -102,10 +102,9 @@ export class StadiumScene {
   private ballShadow: THREE.Mesh;
   private netBackMesh!: THREE.Mesh;
 
-  // Crowd instanced meshes
-  private crowdMesh!: THREE.InstancedMesh;
-  private crowdBasePositions: THREE.Vector3[] = [];
-  private crowdExcitement = 0;
+  // Celebration LED flash boost (no rear crowd!)
+  private stadiumFlash = 0;
+  private rimLight!: THREE.DirectionalLight;
 
   // Target zone highlight rings inside goal
   private targetZones: Record<Direction, THREE.Mesh>;
@@ -152,9 +151,9 @@ export class StadiumScene {
 
     this.setupLights();
     this.buildPitchAndGoal();
-    this.buildStandsAndCrowd();
+    this.buildStadiumPerimeter();
 
-    // LED Ad Boards directly behind goal
+    // 3-Tier Mega LED Ad Wall directly behind goal (replaces rear crowd!)
     this.adBoards = new AdBoardManager(initialAds);
     this.scene.add(this.adBoards.group);
 
@@ -221,9 +220,9 @@ export class StadiumScene {
     key.shadow.bias = -0.0005;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight('#60a5fa', 0.65);
-    rim.position.set(-14, 14, -18);
-    this.scene.add(rim);
+    this.rimLight = new THREE.DirectionalLight('#60a5fa', 0.7);
+    this.rimLight.position.set(-14, 14, -18);
+    this.scene.add(this.rimLight);
   }
 
   private buildPitchAndGoal() {
@@ -346,36 +345,31 @@ export class StadiumScene {
     };
   }
 
-  private buildStandsAndCrowd() {
-    const standMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.85 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.7 });
+  private buildStadiumPerimeter() {
+    // Sleek dark arena side walls + neon floor trim + floodlight towers (zero crowd behind goal!)
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.8 });
+    const trimMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
 
-    // Tiered blocky stadium stands behind ad boards
-    for (let tier = 0; tier < 5; tier++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(36, 1.0, 2.0), tier % 2 === 0 ? standMat : trimMat);
-      step.position.set(0, 1.4 + tier * 1.05, -17.6 - tier * 1.9);
-      this.scene.add(step);
-    }
+    [-18.5, 18.5].forEach((sx) => {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.8, 36), wallMat);
+      sideWall.position.set(sx, 1.9, -2);
+      this.scene.add(sideWall);
 
-    // Side stands
-    [-21, 21].forEach((sx) => {
-      for (let tier = 0; tier < 4; tier++) {
-        const sideStep = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 34), standMat);
-        sideStep.position.set(sx + (sx < 0 ? -tier * 1.9 : tier * 1.9), 0.9 + tier * 1.05, -3);
-        this.scene.add(sideStep);
-      }
+      const neonLine = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 34), trimMat);
+      neonLine.position.set(sx + (sx < 0 ? 0.64 : -0.64), 3.65, -2);
+      this.scene.add(neonLine);
     });
 
     // Stadium floodlight towers (4 corners)
     const poleMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.6 });
     const lampMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
     [
-      [-18, -19],
-      [18, -19],
-      [-19, 10],
-      [19, 10],
+      [-17.5, -17.5],
+      [17.5, -17.5],
+      [-18.5, 10],
+      [18.5, 10],
     ].forEach(([tx, tz]) => {
-      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.6, 15, 0.6), poleMat);
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.55, 15, 0.55), poleMat);
       pole.position.set(tx, 7.5, tz);
       this.scene.add(pole);
 
@@ -384,33 +378,6 @@ export class StadiumScene {
       head.lookAt(0, 0, -5);
       this.scene.add(head);
     });
-
-    // Instanced Roblox blocky spectators (260 fans, 1 draw call!)
-    const fanGeo = new THREE.BoxGeometry(0.55, 0.95, 0.45);
-    const fanMat = new THREE.MeshStandardMaterial({ roughness: 0.6 });
-    const count = 260;
-    this.crowdMesh = new THREE.InstancedMesh(fanGeo, fanMat, count);
-
-    const palette = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#a855f7', '#f97316', '#f8fafc'];
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-
-    for (let i = 0; i < count; i++) {
-      const tier = i % 5;
-      const col = Math.floor(i / 5);
-      const x = -16.5 + (col / 52) * 33 + (Math.random() - 0.5) * 0.35;
-      const y = 2.35 + tier * 1.05;
-      const z = -17.6 - tier * 1.9 + (Math.random() - 0.5) * 0.3;
-      this.crowdBasePositions.push(new THREE.Vector3(x, y, z));
-      dummy.position.set(x, y, z);
-      dummy.updateMatrix();
-      this.crowdMesh.setMatrixAt(i, dummy.matrix);
-      color.set(palette[i % palette.length]);
-      this.crowdMesh.setColorAt(i, color);
-    }
-    this.crowdMesh.instanceMatrix.needsUpdate = true;
-    if (this.crowdMesh.instanceColor) this.crowdMesh.instanceColor.needsUpdate = true;
-    this.scene.add(this.crowdMesh);
   }
 
   public setAdBoards(slots: AdBoardSlot[]) {
@@ -432,9 +399,9 @@ export class StadiumScene {
   public setViewRole(role: TurnRole, snap = false) {
     this.currentViewRole = role;
     if (role === 'kicker') {
-      // Slightly elevated over-the-shoulder angle so ball, kicker, keeper, and all 5 LED ad boards shine clearly!
-      this.camTargetPos.set(0.75, 3.85, 7.6);
-      this.camTargetLook.set(0, 1.35, -10.5);
+      // Wide dramatic angle showing kicker, ball, goal, and ALL 3 tiers (13 LED ad boards) behind the goal!
+      this.camTargetPos.set(0.65, 3.65, 8.2);
+      this.camTargetLook.set(0, 2.55, -13.5);
     } else {
       // Keeper POV: inside the goal underneath the crossbar (2.6m) looking cleanly at kicker & penalty spot!
       this.camTargetPos.set(0.55, 1.95, -12.1);
@@ -527,11 +494,11 @@ export class StadiumScene {
             this.playback.doneFired = true;
             if (this.playback.req.outcome === 'goal') {
               this.netShake = 1.0;
-              this.crowdExcitement = 1.0;
+              this.stadiumFlash = 1.0;
               this.kicker.setState('celebrate');
               this.keeper.setState('defeat');
             } else {
-              this.crowdExcitement = 0.65;
+              this.stadiumFlash = 0.6;
               this.keeper.setState('celebrate');
               this.kicker.setState('defeat');
             }
@@ -576,22 +543,13 @@ export class StadiumScene {
       this.netBackMesh.position.z = -13.2;
     }
 
-    // Crowd cheering animation
-    if (this.crowdExcitement > 0.02) {
-      this.crowdExcitement = Math.max(0, this.crowdExcitement - dt * 0.45);
+    // Stadium celebration rim-light flash
+    if (this.stadiumFlash > 0.02) {
+      this.stadiumFlash = Math.max(0, this.stadiumFlash - dt * 1.1);
+      this.rimLight.intensity = 0.7 + Math.abs(Math.sin(this.clock.elapsedTime * 16)) * 1.4 * this.stadiumFlash;
+    } else {
+      this.rimLight.intensity = 0.7;
     }
-    const now = this.clock.elapsedTime;
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < this.crowdBasePositions.length; i++) {
-      const base = this.crowdBasePositions[i];
-      const amp = 0.05 + this.crowdExcitement * 0.42;
-      const speed = 2.8 + this.crowdExcitement * 11;
-      const hop = Math.abs(Math.sin(now * speed + i * 0.7)) * amp;
-      dummy.position.set(base.x, base.y + hop, base.z);
-      dummy.updateMatrix();
-      this.crowdMesh.setMatrixAt(i, dummy.matrix);
-    }
-    this.crowdMesh.instanceMatrix.needsUpdate = true;
 
     // Smooth cinematic camera lerp
     const lerpSpeed = Math.min(1, dt * 4.5);
