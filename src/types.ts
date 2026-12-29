@@ -13,7 +13,7 @@ export type KickOutcome = 'goal' | 'saved';
 
 export interface PatternRecord {
   direction: Direction;
-  role: TurnRole; // what role they had when making this pick
+  role: TurnRole;
   outcome: KickOutcome;
 }
 
@@ -22,12 +22,13 @@ export interface DirectionStats {
   center: number;
   right: number;
   total: number;
-  recent: Direction[]; // up to last 5
+  recent: Direction[];
 }
 
 export interface AdBoardSlot {
   id: string;
-  positionIndex: number; // 0, 1, 2(center champion), 3, 4
+  tier: 1 | 2 | 3;
+  positionIndex: number; // 0..12 (3 top + 5 upper + 5 pitch-side)
   isChampionSlot?: boolean;
   brandName: string;
   tagline: string;
@@ -64,6 +65,7 @@ export interface AdSubmission {
   days: number;
   totalPriceUsd: number;
   status: 'pending' | 'approved' | 'rejected';
+  paymentProvider?: string;
   paymentStatus: string;
   checkoutUrl?: string | null;
   createdAt: string;
@@ -90,7 +92,7 @@ export interface MindGameTaunt {
 }
 
 export interface RoundSummary {
-  roundNumber: number; // 1..5, 6+ sudden death
+  roundNumber: number;
   turnIndex: number;
   playerRole: TurnRole;
   kickerDir: Direction;
@@ -116,62 +118,21 @@ export const TAUNT_PRESETS: MindGameTaunt[] = [
 ];
 
 export const DEFAULT_AD_BOARDS: AdBoardSlot[] = [
-  {
-    id: 'ad-left-outer',
-    positionIndex: 0,
-    brandName: 'HYPER KICK',
-    tagline: '초경량 축구화 30% OFF',
-    bgColor: '#0f172a',
-    accentColor: '#38bdf8',
-    textColor: '#ffffff',
-    url: 'https://example.com/hyperkick',
-    pricePerDay: '₩9,900/일',
-  },
-  {
-    id: 'ad-left-inner',
-    positionIndex: 1,
-    brandName: 'INDIE DEV LAB',
-    tagline: '내 게임 여기서 홍보하기 →',
-    bgColor: '#1e1b4b',
-    accentColor: '#a855f7',
-    textColor: '#ffffff',
-    url: 'https://example.com/indiedev',
-    pricePerDay: '₩14,900/일',
-  },
-  {
-    id: 'ad-center-champ',
-    positionIndex: 2,
-    isChampionSlot: true,
-    brandName: '👑 1위: KICK_GOD_KR',
-    tagline: '12연승 중 · "가운데만 10번 찬다"',
-    bgColor: '#451a03',
-    accentColor: '#facc15',
-    textColor: '#fef08a',
-    url: '#ranking',
-    pricePerDay: '1위 전용 (무료)',
-  },
-  {
-    id: 'ad-right-inner',
-    positionIndex: 3,
-    brandName: 'PIXEL CAFE',
-    tagline: '크리에이터 채널 광고 슬롯',
-    bgColor: '#064e3b',
-    accentColor: '#34d399',
-    textColor: '#ffffff',
-    url: 'https://example.com/pixelcafe',
-    pricePerDay: '₩14,900/일',
-  },
-  {
-    id: 'ad-right-outer',
-    positionIndex: 4,
-    brandName: 'BLOX ENERGY',
-    tagline: '심리전 집중력 부스터 ⚡',
-    bgColor: '#4c0519',
-    accentColor: '#fb7185',
-    textColor: '#ffffff',
-    url: 'https://example.com/bloxenergy',
-    pricePerDay: '₩9,900/일',
-  },
+  { id: 'tier3-left', tier: 3, positionIndex: 0, brandName: 'SKYLINE GIANT', tagline: 'Wide Top Billboard · $16/day', bgColor: '#0c4a6e', accentColor: '#38bdf8', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$16/day' },
+  { id: 'tier3-center', tier: 3, positionIndex: 1, brandName: 'MEGA BILLBOARD', tagline: 'Biggest Center Screen · $29/day', bgColor: '#3b0764', accentColor: '#e879f9', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$29/day' },
+  { id: 'tier3-right', tier: 3, positionIndex: 2, brandName: 'LAUNCH YOUR GAME', tagline: 'Promote to Global Players · $16/day', bgColor: '#064e3b', accentColor: '#34d399', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$16/day' },
+
+  { id: 'tier2-0', tier: 2, positionIndex: 3, brandName: 'YOUR AD HERE', tagline: 'Upper Tier Slot · $10/day', bgColor: '#0f172a', accentColor: '#60a5fa', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$10/day' },
+  { id: 'tier2-1', tier: 2, positionIndex: 4, brandName: 'INDIE DEV SPOT', tagline: 'Above Goal Prime · $18/day', bgColor: '#1e1b4b', accentColor: '#a855f7', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$18/day' },
+  { id: 'tier2-2', tier: 2, positionIndex: 5, brandName: 'PRIME CENTER LED', tagline: 'Every Kick Looks Right Here · $24/day', bgColor: '#4c0519', accentColor: '#fb7185', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$24/day' },
+  { id: 'tier2-3', tier: 2, positionIndex: 6, brandName: 'CREATOR PROMO', tagline: 'YouTube / Twitch / X · $18/day', bgColor: '#134e4a', accentColor: '#2dd4bf', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$18/day' },
+  { id: 'tier2-4', tier: 2, positionIndex: 7, brandName: 'AI TOOL / SAAS', tagline: 'Self-Serve Slot · $10/day', bgColor: '#172554', accentColor: '#38bdf8', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$10/day' },
+
+  { id: 'tier1-0', tier: 1, positionIndex: 8, brandName: 'BLOX KICKS', tagline: 'Pitch-Side Slot · $7/day', bgColor: '#0f172a', accentColor: '#38bdf8', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$7/day' },
+  { id: 'tier1-1', tier: 1, positionIndex: 9, brandName: 'BOOK THIS BOARD', tagline: 'Next to Goalpost · $12/day', bgColor: '#1e1b4b', accentColor: '#818cf8', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$12/day' },
+  { id: 'tier1-2-champ', tier: 1, positionIndex: 10, isChampionSlot: true, brandName: '👑 #1: KICK_GOD_KR', tagline: '12 Win Streak · "Unstoppable"', bgColor: '#451a03', accentColor: '#facc15', textColor: '#fef08a', url: '#ranking', pricePerDay: '#1 Free' },
+  { id: 'tier1-3', tier: 1, positionIndex: 11, brandName: 'YOUR BRAND HERE', tagline: 'Next to Goalpost · $12/day', bgColor: '#064e3b', accentColor: '#34d399', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$12/day' },
+  { id: 'tier1-4', tier: 1, positionIndex: 12, brandName: 'BLOX ENERGY', tagline: 'Pitch-Side Slot · $7/day', bgColor: '#4c0519', accentColor: '#f43f5e', textColor: '#ffffff', url: '#ad-market', pricePerDay: '$7/day' },
 ];
 
 export const INITIAL_LEADERBOARD: LeaderboardEntry[] = [
