@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadSupabaseState, saveSupabaseStateNow, scheduleSupabaseSave } from './supabaseDb.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
@@ -135,6 +136,24 @@ export class RankingStore {
       fs.writeFileSync(STORE_PATH, JSON.stringify({ players: this.players }, null, 2), 'utf-8');
     } catch (err) {
       console.error('[store] save error:', err);
+    }
+    scheduleSupabaseSave('rankings', () => ({ players: this.players }));
+  }
+
+  async hydrateFromSupabase() {
+    const remote = await loadSupabaseState('rankings');
+    if (remote && remote.players && Object.keys(remote.players).length > 0) {
+      this.players = remote.players;
+      try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(STORE_PATH, JSON.stringify({ players: this.players }, null, 2), 'utf-8');
+      } catch {
+        // ignore local disk write error on read-only FS
+      }
+      console.log(`[supabase] hydrated ${Object.keys(this.players).length} players`);
+    } else {
+      // Seed initial rankings into Supabase if DB is fresh
+      await saveSupabaseStateNow('rankings', { players: this.players });
     }
   }
 
