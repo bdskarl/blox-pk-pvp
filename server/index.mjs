@@ -13,6 +13,7 @@ import {
   verifyMoRWebhookSignature,
 } from './adStore.mjs';
 import { createPaddleTransaction, getPaddlePublicConfig } from './paddle.mjs';
+import { getSupabaseStatus, pingSupabase } from './supabaseDb.mjs';
 import {
   renderPricingPage,
   renderPrivacyPage,
@@ -571,12 +572,14 @@ const server = http.createServer(async (req, res) => {
 
     try {
       if (url.pathname === '/api/health' && req.method === 'GET') {
+        const dbAlive = await pingSupabase();
         res.end(JSON.stringify({
           ok: true,
           onlineCount: clients.size,
           activeMatches: activeMatches.size,
           queued: matchQueue.length,
           adSummary: adStore.getAnalyticsSummary(),
+          supabase: { ...getSupabaseStatus(), pingOk: dbAlive },
         }));
         return;
       }
@@ -955,6 +958,14 @@ setInterval(() => {
     broadcastServerState();
   }
 }, 60_000 * 5);
+
+// Hydrate persistent state from Supabase before opening traffic (non-blocking fallback to local JSON)
+Promise.allSettled([
+  store.hydrateFromSupabase(),
+  adStore.hydrateFromSupabase(),
+]).then(() => {
+  broadcastServerState();
+});
 
 server.listen(PORT, HOST, () => {
   console.log(`[BLOX PK Global Server] listening on http://${HOST}:${PORT} (ws: /ws)`);
