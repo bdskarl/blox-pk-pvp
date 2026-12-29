@@ -23,6 +23,58 @@ declare global {
   }
 }
 
+interface AdminTrafficStats {
+  todayDate: string;
+  realtime: {
+    onlineCount: number;
+    activeMatches: number;
+    queued: number;
+    peakOnlineToday: number;
+    peakOnlineAllTime: number;
+  };
+  today: {
+    visits: number;
+    uniqueVisitors: number;
+    matches: number;
+    pvpMatches: number;
+    botMatches: number;
+  };
+  totals: {
+    visits: number;
+    matches: number;
+    pvpMatches: number;
+    botMatches: number;
+    realPlayers: number;
+  };
+  onlineUsers: Array<{ name: string; country: string; inMatch: boolean }>;
+  dailyHistory: Array<{
+    date: string;
+    visits: number;
+    uniqueVisitors: number;
+    matches: number;
+    pvpMatches: number;
+    botMatches: number;
+    peakOnline: number;
+  }>;
+  recentMatches: Array<{
+    at: string;
+    p1: string;
+    p1Country: string;
+    p2: string;
+    p2Country: string;
+    isBot: boolean;
+    score: string;
+    winner: string;
+    reason: string;
+  }>;
+  supabase?: { readEnabled: boolean; writeEnabled: boolean } | null;
+}
+
+const FLAG_MAP: Record<string, string> = {
+  KR: '🇰🇷', US: '🇺🇸', BR: '🇧🇷', GB: '🇬🇧', JP: '🇯🇵', DE: '🇩🇪', FR: '🇫🇷', ES: '🇪🇸',
+  AR: '🇦🇷', PT: '🇵🇹', IT: '🇮🇹', MX: '🇲🇽', VN: '🇻🇳', TH: '🇹🇭', ID: '🇮🇩', CA: '🇨🇦',
+};
+
 interface AdStudioModalProps {
   lang: Lang;
   adBoards: AdBoardSlot[];
@@ -119,6 +171,7 @@ export default function AdStudioModal({
   const [adminError, setAdminError] = useState<string | null>(null);
   const [adminAuthed, setAdminAuthed] = useState(false);
   const [submissions, setSubmissions] = useState<AdSubmission[]>([]);
+  const [adminStats, setAdminStats] = useState<AdminTrafficStats | null>(null);
 
   const totalPriceUsd = calcPriceUsd(slotId, days);
   const paidSlots = adBoards.filter((s) => !s.isChampionSlot);
@@ -131,6 +184,7 @@ export default function AdStudioModal({
     if (!trimmed) {
       setAdminAuthed(false);
       setSubmissions([]);
+      setAdminStats(null);
       return;
     }
     setAdminLoading(true);
@@ -143,6 +197,7 @@ export default function AdStudioModal({
       if (!resp.ok) {
         setAdminAuthed(false);
         setSubmissions([]);
+        setAdminStats(null);
         try {
           window.sessionStorage.removeItem('bloxpk_admin_key');
         } catch {}
@@ -154,6 +209,7 @@ export default function AdStudioModal({
         window.sessionStorage.setItem('bloxpk_admin_key', trimmed);
       } catch {}
       setSubmissions(data.submissions || []);
+      setAdminStats(data.stats || null);
     } catch {
       setAdminError('Network error');
     } finally {
@@ -669,95 +725,245 @@ export default function AdStudioModal({
               <div style={{ textAlign: 'center', padding: 24, color: '#94a3b8', fontSize: 13, background: 'rgba(2,6,23,0.45)', borderRadius: 12 }}>
                 {isKo ? '🔒 관리자 시크릿 키를 입력한 뒤 인증 버튼을 눌러주세요.' : '🔒 Enter your Admin Secret Key to unlock moderation.'}
               </div>
-            ) : submissions.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: 24, color: '#94a3b8', fontSize: 13, background: 'rgba(2,6,23,0.45)', borderRadius: 12 }}>
-                {isKo ? '대기 중인 광고 신청이 없습니다.' : 'No ad bookings yet.'}
-              </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                {submissions.map((sub) => (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {/* LIVE TRAFFIC & GAMEPLAY STATS PANEL */}
+                {adminStats && (
                   <div
-                    key={sub.id}
                     style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
                       padding: 12,
                       borderRadius: 12,
-                      background: 'rgba(2,6,23,0.6)',
-                      border: `1.5px solid ${
-                        sub.status === 'pending'
-                          ? '#f59e0b'
-                          : sub.status === 'approved'
-                            ? '#22c55e'
-                            : '#ef4444'
-                      }66`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      flexWrap: 'wrap',
+                      background: 'rgba(15,23,42,0.75)',
+                      border: '1px solid rgba(56,189,248,0.28)',
                     }}
+                    data-testid="admin-traffic-stats"
                   >
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 900, flexWrap: 'wrap' }}>
-                        <span
-                          style={{
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                            fontSize: 10,
-                            background:
-                              sub.status === 'pending'
-                                ? '#f59e0b'
-                                : sub.status === 'approved'
-                                  ? '#22c55e'
-                                  : '#ef4444',
-                            color: '#09090b',
-                          }}
-                        >
-                          {sub.status.toUpperCase()}
-                        </span>
-                        <span
-                          style={{
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                            fontSize: 10,
-                            background: sub.paymentStatus === 'paid' ? '#38bdf8' : '#475569',
-                            color: '#09090b',
-                          }}
-                        >
-                          {sub.paymentProvider ? `${sub.paymentProvider}:` : ''}{sub.paymentStatus}
-                        </span>
-                        <span>{sub.brandName}</span>
-                        <span style={{ fontSize: 11, color: '#94a3b8' }}>({sub.slotLabel})</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                      <div style={{ fontSize: 13, fontWeight: 900, color: '#38bdf8' }}>
+                        {isKo ? `📊 실시간 접속 & 플레이 현황 (${adminStats.todayDate} KST)` : `📊 Live Traffic & Play Stats (${adminStats.todayDate} KST)`}
                       </div>
-                      <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 3 }}>
-                        {sub.tagline} · {sub.days}d / ${sub.totalPriceUsd}
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 800,
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          background: adminStats.supabase?.writeEnabled ? 'rgba(34,197,94,0.2)' : 'rgba(245,158,11,0.2)',
+                          color: adminStats.supabase?.writeEnabled ? '#86efac' : '#fde68a',
+                        }}
+                      >
+                        {adminStats.supabase?.writeEnabled
+                          ? isKo ? 'DB 영구저장 ON' : 'Supabase Persist ON'
+                          : isKo ? 'DB 쓰기 미연결 (재시작 시 리셋)' : 'DB Write OFF'}
+                      </span>
+                    </div>
+
+                    {/* 4 Key KPI Cards */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 7 }}>
+                      <div style={{ background: 'rgba(2,6,23,0.65)', padding: '9px 10px', borderRadius: 10 }}>
+                        <div style={{ fontSize: 10, color: '#94a3b8' }}>{isKo ? '현재 동접' : 'Online Now'}</div>
+                        <div style={{ fontSize: 18, fontWeight: 900, color: '#4ade80' }}>
+                          {adminStats.realtime.onlineCount}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#64748b' }}>
+                          {isKo ? `경기 ${adminStats.realtime.activeMatches} · 최고 ${adminStats.realtime.peakOnlineAllTime}` : `Live ${adminStats.realtime.activeMatches} · Peak ${adminStats.realtime.peakOnlineAllTime}`}
+                        </div>
                       </div>
-                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                        URL: {sub.url} · Contact: {sub.contact}
+
+                      <div style={{ background: 'rgba(2,6,23,0.65)', padding: '9px 10px', borderRadius: 10 }}>
+                        <div style={{ fontSize: 10, color: '#94a3b8' }}>{isKo ? '오늘 방문자' : 'Today Visitors'}</div>
+                        <div style={{ fontSize: 18, fontWeight: 900, color: '#38bdf8' }}>
+                          {adminStats.today.uniqueVisitors.toLocaleString()}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#64748b' }}>
+                          {isKo ? `세션 ${adminStats.today.visits} · 누적 ${adminStats.totals.visits}` : `Sess ${adminStats.today.visits} · All ${adminStats.totals.visits}`}
+                        </div>
+                      </div>
+
+                      <div style={{ background: 'rgba(2,6,23,0.65)', padding: '9px 10px', borderRadius: 10 }}>
+                        <div style={{ fontSize: 10, color: '#94a3b8' }}>{isKo ? '오늘 게임 판수' : 'Today Matches'}</div>
+                        <div style={{ fontSize: 18, fontWeight: 900, color: '#facc15' }}>
+                          {adminStats.today.matches.toLocaleString()}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#64748b' }}>
+                          PvP {adminStats.today.pvpMatches} · AI {adminStats.today.botMatches}
+                        </div>
+                      </div>
+
+                      <div style={{ background: 'rgba(2,6,23,0.65)', padding: '9px 10px', borderRadius: 10 }}>
+                        <div style={{ fontSize: 10, color: '#94a3b8' }}>{isKo ? '누적 게임 / 유저' : 'Total Matches'}</div>
+                        <div style={{ fontSize: 18, fontWeight: 900, color: '#c084fc' }}>
+                          {adminStats.totals.matches.toLocaleString()}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#64748b' }}>
+                          {isKo ? `유저 ${adminStats.totals.realPlayers}명 · PvP ${adminStats.totals.pvpMatches}` : `Users ${adminStats.totals.realPlayers} · PvP ${adminStats.totals.pvpMatches}`}
+                        </div>
                       </div>
                     </div>
 
-                    {sub.status === 'pending' && (
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          className="blox-btn"
-                          style={{ padding: '8px 12px', fontSize: 12, background: '#16a34a', color: '#ffffff' }}
-                          onClick={() => handleReview(sub.id, 'approve')}
-                        >
-                          <CheckCircle2 size={14} />
-                          {isKo ? '승인 & 송출' : 'Approve & Go Live'}
-                        </button>
-                        <button
-                          className="blox-btn"
-                          style={{ padding: '8px 10px', fontSize: 12, background: '#dc2626', color: '#ffffff' }}
-                          onClick={() => handleReview(sub.id, 'reject')}
-                        >
-                          <XCircle size={14} />
-                          {isKo ? '반려' : 'Reject'}
-                        </button>
+                    {/* Currently Online Players */}
+                    {adminStats.onlineUsers.length > 0 && (
+                      <div style={{ fontSize: 11, color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                        <span style={{ color: '#94a3b8', fontWeight: 800 }}>{isKo ? '접속 중:' : 'Online:'}</span>
+                        {adminStats.onlineUsers.slice(0, 12).map((u, idx) => (
+                          <span
+                            key={`${u.name}-${idx}`}
+                            style={{
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: u.inMatch ? 'rgba(34,197,94,0.18)' : 'rgba(148,163,184,0.16)',
+                              fontSize: 10,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {FLAG_MAP[u.country] || '🌍'} {u.name} {u.inMatch ? '⚽' : ''}
+                          </span>
+                        ))}
                       </div>
                     )}
+
+                    {/* Recent 7-Day Trend + Recent Matches */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div style={{ background: 'rgba(2,6,23,0.55)', padding: 9, borderRadius: 10 }}>
+                        <div style={{ fontSize: 11, fontWeight: 800, color: '#94a3b8', marginBottom: 5 }}>
+                          {isKo ? '최근 일별 추이' : 'Recent Days'}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
+                          {adminStats.dailyHistory.slice(0, 5).map((d) => (
+                            <div key={d.date} style={{ display: 'flex', justifyContent: 'space-between', color: '#cbd5e1' }}>
+                              <span>{d.date.slice(5)}</span>
+                              <span>
+                                {isKo ? `방문 ${d.uniqueVisitors} · 판수 ${d.matches} · 최고 ${d.peakOnline}` : `Vis ${d.uniqueVisitors} · Games ${d.matches} · Peak ${d.peakOnline}`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div style={{ background: 'rgba(2,6,23,0.55)', padding: 9, borderRadius: 10 }}>
+                        <div style={{ fontSize: 11, fontWeight: 800, color: '#94a3b8', marginBottom: 5 }}>
+                          {isKo ? '최근 경기 기록' : 'Recent Matches'}
+                        </div>
+                        {adminStats.recentMatches.length === 0 ? (
+                          <div style={{ fontSize: 11, color: '#64748b' }}>
+                            {isKo ? '아직 완료된 경기가 없습니다.' : 'No completed matches yet.'}
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10, maxHeight: 92, overflowY: 'auto' }}>
+                            {adminStats.recentMatches.slice(0, 6).map((m, i) => (
+                              <div key={`${m.at}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 6, color: '#cbd5e1' }}>
+                                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {FLAG_MAP[m.p1Country] || '🌍'}{m.p1} vs {m.isBot ? '🤖' : (FLAG_MAP[m.p2Country] || '🌍')}{m.p2}
+                                </span>
+                                <b style={{ color: '#facc15', flexShrink: 0 }}>{m.score}</b>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                ))}
+                )}
+
+                {/* AD SUBMISSIONS QUEUE */}
+                <div style={{ fontSize: 12, fontWeight: 900, color: '#f59e0b' }}>
+                  {isKo ? `📢 광고 승인 대기열 (${submissions.length}건)` : `📢 Ad Moderation Queue (${submissions.length})`}
+                </div>
+
+                {submissions.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: 18, color: '#94a3b8', fontSize: 13, background: 'rgba(2,6,23,0.45)', borderRadius: 12 }}>
+                    {isKo ? '대기 중인 광고 신청이 없습니다.' : 'No ad bookings yet.'}
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    {submissions.map((sub) => (
+                      <div
+                        key={sub.id}
+                        style={{
+                          padding: 12,
+                          borderRadius: 12,
+                          background: 'rgba(2,6,23,0.6)',
+                          border: `1.5px solid ${
+                            sub.status === 'pending'
+                              ? '#f59e0b'
+                              : sub.status === 'approved'
+                                ? '#22c55e'
+                                : '#ef4444'
+                          }66`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 900, flexWrap: 'wrap' }}>
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: 999,
+                                fontSize: 10,
+                                background:
+                                  sub.status === 'pending'
+                                    ? '#f59e0b'
+                                    : sub.status === 'approved'
+                                      ? '#22c55e'
+                                      : '#ef4444',
+                                color: '#09090b',
+                              }}
+                            >
+                              {sub.status.toUpperCase()}
+                            </span>
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: 999,
+                                fontSize: 10,
+                                background: sub.paymentStatus === 'paid' ? '#38bdf8' : '#475569',
+                                color: '#09090b',
+                              }}
+                            >
+                              {sub.paymentProvider ? `${sub.paymentProvider}:` : ''}{sub.paymentStatus}
+                            </span>
+                            <span>{sub.brandName}</span>
+                            <span style={{ fontSize: 11, color: '#94a3b8' }}>({sub.slotLabel})</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 3 }}>
+                            {sub.tagline} · {sub.days}d / ${sub.totalPriceUsd}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                            URL: {sub.url} · Contact: {sub.contact}
+                          </div>
+                        </div>
+
+                        {sub.status === 'pending' && (
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              className="blox-btn"
+                              style={{ padding: '8px 12px', fontSize: 12, background: '#16a34a', color: '#ffffff' }}
+                              onClick={() => handleReview(sub.id, 'approve')}
+                            >
+                              <CheckCircle2 size={14} />
+                              {isKo ? '승인 & 송출' : 'Approve & Go Live'}
+                            </button>
+                            <button
+                              className="blox-btn"
+                              style={{ padding: '8px 10px', fontSize: 12, background: '#dc2626', color: '#ffffff' }}
+                              onClick={() => handleReview(sub.id, 'reject')}
+                            >
+                              <XCircle size={14} />
+                              {isKo ? '반려' : 'Reject'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
