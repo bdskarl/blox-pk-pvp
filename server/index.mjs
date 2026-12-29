@@ -1,4 +1,5 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,16 @@ const DIST_DIR = path.resolve(__dirname, '../dist');
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
-const ADMIN_KEY = process.env.ADMIN_KEY || 'bloxpk-admin';
+const ADMIN_KEY = (process.env.ADMIN_KEY || 'bloxpk-admin').trim();
+
+function isValidAdminKey(provided) {
+  const candidate = String(provided || '').trim();
+  if (!candidate || !ADMIN_KEY) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(ADMIN_KEY, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || '';
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || '';
 const TURN_SECONDS = 10;
@@ -713,8 +723,8 @@ const server = http.createServer(async (req, res) => {
 
       // === ADMIN MODERATION ENDPOINTS ===
       if (url.pathname === '/api/admin/ads' && req.method === 'GET') {
-        const key = req.headers['x-admin-key'] || url.searchParams.get('adminKey');
-        if (key !== ADMIN_KEY) {
+        const key = req.headers['x-admin-key'];
+        if (!isValidAdminKey(key)) {
           res.statusCode = 401;
           res.end(JSON.stringify({ error: '관리자 키가 올바르지 않습니다.' }));
           return;
@@ -730,7 +740,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/admin/ads/review' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const key = req.headers['x-admin-key'] || body.adminKey;
-        if (key !== ADMIN_KEY) {
+        if (!isValidAdminKey(key)) {
           res.statusCode = 401;
           res.end(JSON.stringify({ error: '관리자 키가 올바르지 않습니다.' }));
           return;
@@ -750,7 +760,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/admin/ads/slot' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const key = req.headers['x-admin-key'] || body.adminKey;
-        if (key !== ADMIN_KEY) {
+        if (!isValidAdminKey(key)) {
           res.statusCode = 401;
           res.end(JSON.stringify({ error: '관리자 키가 올바르지 않습니다.' }));
           return;
