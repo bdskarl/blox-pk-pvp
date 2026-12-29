@@ -199,10 +199,10 @@ export default function App() {
     sceneRef.current?.setAdBoards(adBoards);
   }, [adBoards]);
 
-  // Rotate featured sponsor card every 8 seconds
+  // Rotate featured sponsor card every 8 seconds across all 12 paid LED slots
   useEffect(() => {
     const id = window.setInterval(() => {
-      setActiveSponsorIdx((prev) => (prev + 1) % 4);
+      setActiveSponsorIdx((prev) => (prev + 1) % 12);
     }, 8000);
     return () => window.clearInterval(id);
   }, []);
