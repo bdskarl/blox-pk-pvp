@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://blox-pk-pvp.onrender.com/sitemap.xml
