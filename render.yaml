@@ -12,9 +12,11 @@ services:
         value: 0.0.0.0
       - key: ADMIN_KEY
         value: bloxpk-admin
-      - key: LEMON_CHECKOUT_URL
+      - key: PAYMENT_PROVIDER
+        value: polar
+      - key: PAYMENT_CHECKOUT_URL
         value: ""
-      - key: LEMON_WEBHOOK_SECRET
+      - key: PAYMENT_WEBHOOK_SECRET
         value: ""
       - key: DISCORD_WEBHOOK_URL
         value: ""
