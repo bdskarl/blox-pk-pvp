@@ -100,12 +100,9 @@ export async function createPaddleTransaction({
       slot_id: slotId,
       days: String(days),
       brand_name: brandName,
+      contact_email: customerEmail || '',
     },
   };
-
-  if (customerEmail && customerEmail.includes('@')) {
-    body.customer = { email: customerEmail };
-  }
 
   const resp = await fetch(`${baseUrl}/transactions`, {
     method: 'POST',
