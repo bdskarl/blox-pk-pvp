@@ -278,24 +278,63 @@ body,
   to { opacity: 1; transform: translateX(-50%) scale(1); }
 }
 
-/* Pattern Intel Side Panel (Mind-Game Core!) */
-.pattern-panel {
-  position: absolute;
-  left: 16px;
-  top: 110px;
-  width: 268px;
-  padding: 13px 14px;
-  z-index: 20;
+/* Ultra-Slim Pattern Strip (Zero obstruction on behind-goal LED ad boards!) */
+.pattern-strip {
+  width: 100%;
+  border-radius: 12px;
+  padding: 0;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.78);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
-.pattern-title {
-  font-size: 12px;
-  font-weight: 900;
-  color: #fbbf24;
+.pattern-strip-summary {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  gap: 10px;
+  padding: 7px 12px;
+  background: transparent;
+  border: none;
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pattern-strip-label {
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+.pattern-strip-pcts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pattern-strip-recent {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.55);
+  font-size: 11px;
+}
+
+.pattern-strip-toggle {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.pattern-strip-detail {
+  padding: 8px 12px 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(2, 6, 23, 0.55);
 }
 
 .pattern-bar-row {
@@ -305,12 +344,12 @@ body,
   gap: 7px;
   font-size: 12px;
   font-weight: 800;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
   white-space: nowrap;
 }
 
 .bar-track {
-  height: 9px;
+  height: 8px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.18);
   overflow: hidden;
@@ -322,29 +361,13 @@ body,
   transition: width 0.3s ease;
 }
 
-.recent-chips {
-  display: flex;
-  gap: 5px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-
-.dir-chip {
-  font-size: 11px;
-  font-weight: 800;
-  padding: 3px 7px;
-  border-radius: 8px;
-  background: rgba(30, 41, 59, 0.9);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-}
-
-/* Right Sponsor Card (Safe non-intrusive ad click link) */
+/* Right Sponsor Card (Compact, high up, never blocks LED boards) */
 .sponsor-card {
   position: absolute;
   right: 16px;
-  top: 110px;
-  width: 218px;
-  padding: 11px 12px;
+  top: 62px;
+  width: 196px;
+  padding: 9px 10px;
   z-index: 20;
 }
 
@@ -507,35 +530,42 @@ body,
     grid-template-columns: 1fr;
   }
   .top-hud {
-    top: 8px;
-    left: 8px;
-    right: 8px;
+    top: 6px;
+    left: 6px;
+    right: 6px;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 5px;
+  }
+  .top-hud .blox-btn {
+    padding: 6px 9px !important;
+    font-size: 11px !important;
+  }
+  [data-testid="connection-badge"] {
+    display: none !important;
   }
   .scoreboard {
     order: 3;
     width: 100%;
     justify-content: space-between;
-    padding: 7px 10px;
-    gap: 8px;
+    padding: 6px 9px;
+    gap: 6px;
   }
   .team-col {
-    min-width: 86px;
+    min-width: 82px;
   }
   .team-name {
     font-size: 11px;
   }
   .shot-dot {
-    width: 13px;
-    height: 13px;
+    width: 12px;
+    height: 12px;
     font-size: 8px;
   }
   .score-nums {
-    font-size: 20px;
+    font-size: 18px;
   }
   .countdown-center {
-    top: 158px;
+    top: 118px;
     gap: 4px;
   }
   .role-pill {
@@ -543,36 +573,26 @@ body,
     padding: 4px 10px;
   }
   .timer-ring {
-    min-width: 84px;
+    min-width: 82px;
     padding: 3px 10px;
   }
   .timer-num {
     font-size: 20px;
   }
-  .pattern-panel {
-    left: 8px;
-    right: 8px;
-    top: auto;
-    bottom: 214px;
-    width: auto;
-    padding: 7px 10px;
+  .bottom-dock {
+    bottom: 10px;
+    gap: 6px;
   }
-  .pattern-title {
+  .pattern-strip-summary {
+    padding: 6px 9px;
     font-size: 11px;
-    margin-bottom: 4px;
+    gap: 6px;
   }
-  .pattern-bar-row {
-    grid-template-columns: 56px 1fr 32px;
-    font-size: 11px;
-    margin-bottom: 2px;
+  .pattern-strip-pcts {
+    gap: 6px;
   }
-  .recent-chips {
-    margin-top: 3px;
-    gap: 4px;
-  }
-  .dir-chip {
-    font-size: 10px;
-    padding: 2px 5px;
+  .pattern-strip-recent {
+    display: none;
   }
   .sponsor-card {
     display: none;
