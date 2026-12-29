@@ -13,6 +13,16 @@ import {
 import { AdAnalyticsSummary, AdBoardSlot, AdSubmission } from '../types';
 import { Lang } from '../i18n';
 
+declare global {
+  interface Window {
+    Paddle?: {
+      Environment?: { set: (env: 'sandbox' | 'production') => void };
+      Initialize: (opts: { token: string }) => void;
+      Checkout: { open: (opts: { transactionId: string }) => void };
+    };
+  }
+}
+
 interface AdStudioModalProps {
   lang: Lang;
   adBoards: AdBoardSlot[];
@@ -63,12 +73,36 @@ export default function AdStudioModal({
   const [accentColor, setAccentColor] = useState('#38bdf8');
   const [imageUrl, setImageUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [paddleConfig, setPaddleConfig] = useState<{
+    enabled: boolean;
+    clientToken: string;
+    environment: 'sandbox' | 'production';
+  }>({ enabled: false, clientToken: '', environment: 'production' });
+
   const [submitResult, setSubmitResult] = useState<{
     ok: boolean;
     msg: string;
     checkoutUrl?: string | null;
+    paddleTransactionId?: string | null;
     submissionId?: string;
   } | null>(null);
+
+  useEffect(() => {
+    fetch('/api/payments/config')
+      .then((r) => r.json())
+      .then((cfg) => {
+        if (cfg && cfg.enabled && cfg.clientToken) {
+          setPaddleConfig(cfg);
+          if (window.Paddle) {
+            if (cfg.environment === 'sandbox') {
+              window.Paddle.Environment?.set('sandbox');
+            }
+            window.Paddle.Initialize({ token: cfg.clientToken });
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [adminKey, setAdminKey] = useState('bloxpk-admin');
   const [adminLoading, setAdminLoading] = useState(false);
@@ -129,17 +163,33 @@ export default function AdStudioModal({
         setSubmitResult({ ok: false, msg: data.error || 'Booking failed' });
       } else {
         const sub = data.submission as AdSubmission;
+        const txnId: string | null = data.paddleTransactionId || null;
+
+        // Automatically open Paddle Overlay Checkout if configured!
+        if (txnId && paddleConfig.enabled && window.Paddle) {
+          if (paddleConfig.environment === 'sandbox') {
+            window.Paddle.Environment?.set('sandbox');
+          }
+          window.Paddle.Initialize({ token: paddleConfig.clientToken });
+          window.Paddle.Checkout.open({ transactionId: txnId });
+        }
+
         setSubmitResult({
           ok: true,
           checkoutUrl: sub.checkoutUrl,
+          paddleTransactionId: txnId,
           submissionId: sub.id,
-          msg: sub.checkoutUrl
+          msg: txnId
             ? isKo
-              ? `예약 생성 완료 ($${sub.totalPriceUsd})! 아래 결제 버튼으로 카드/Apple Pay/Google Pay 결제를 완료하세요.`
-              : `Booking created ($${sub.totalPriceUsd})! Complete global checkout below via Card / Apple Pay / Google Pay.`
-            : isKo
-              ? `예약 신청 완료 ($${sub.totalPriceUsd} · ID: ${sub.id}) — 관리자 승인 즉시 전 세계 3D 경기장에 송출됩니다.`
-              : `Booked ($${sub.totalPriceUsd} · ID: ${sub.id}) — Goes live across all 3D stadiums right after admin review!`,
+              ? `Paddle 결제창이 열렸습니다 ($${sub.totalPriceUsd})! 결제 완료 시 Discord 알림 후 승인·송출됩니다.`
+              : `Paddle Checkout opened ($${sub.totalPriceUsd})! Once paid, your LED ad enters fast admin review.`
+            : sub.checkoutUrl
+              ? isKo
+                ? `예약 생성 완료 ($${sub.totalPriceUsd})! 아래 결제 버튼으로 카드/Apple Pay/Google Pay 결제를 완료하세요.`
+                : `Booking created ($${sub.totalPriceUsd})! Complete global checkout below via Card / Apple Pay / Google Pay.`
+              : isKo
+                ? `예약 신청 완료 ($${sub.totalPriceUsd} · ID: ${sub.id}) — 관리자 승인 즉시 전 세계 3D 경기장에 송출됩니다.`
+                : `Booked ($${sub.totalPriceUsd} · ID: ${sub.id}) — Goes live across all 3D stadiums right after admin review!`,
         });
       }
     } catch {
@@ -415,7 +465,20 @@ export default function AdStudioModal({
                 data-testid="ad-submit-feedback"
               >
                 <div>{submitResult.msg}</div>
-                {submitResult.checkoutUrl && (
+                {submitResult.paddleTransactionId && window.Paddle && (
+                  <button
+                    type="button"
+                    className="blox-btn"
+                    style={{ padding: '9px 14px', background: '#22c55e', color: '#052e16', fontSize: 13 }}
+                    onClick={() =>
+                      window.Paddle?.Checkout.open({ transactionId: submitResult.paddleTransactionId! })
+                    }
+                  >
+                    <CreditCard size={14} />
+                    {isKo ? 'Paddle 결제창 다시 열기' : 'Re-open Paddle Checkout'}
+                  </button>
+                )}
+                {!submitResult.paddleTransactionId && submitResult.checkoutUrl && (
                   <a
                     href={submitResult.checkoutUrl}
                     target="_blank"
@@ -444,6 +507,15 @@ export default function AdStudioModal({
                   ? `$${totalPriceUsd} 글로벌 광고 슬롯 예약 (Card · Apple Pay · Google Pay)`
                   : `Book Ad Slot for $${totalPriceUsd} (Card · Apple Pay · Google Pay)`}
             </button>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 12, fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+              <a href="/pricing" target="_blank" rel="noreferrer" style={{ color: '#94a3b8' }}>Pricing</a>
+              <span>·</span>
+              <a href="/terms" target="_blank" rel="noreferrer" style={{ color: '#94a3b8' }}>Terms</a>
+              <span>·</span>
+              <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: '#94a3b8' }}>Privacy</a>
+              <span>·</span>
+              <a href="/refund" target="_blank" rel="noreferrer" style={{ color: '#94a3b8' }}>Refund Policy</a>
+            </div>
           </form>
         )}
 
