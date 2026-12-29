@@ -13,6 +13,7 @@ function todayKey() {
 const SEED_PLAYERS = [
   {
     name: 'KICK_GOD_KR',
+    country: 'KR',
     elo: 1840,
     streak: 12,
     bestStreak: 12,
@@ -21,13 +22,14 @@ const SEED_PLAYERS = [
     dailyWins: 6,
     dailyElo: 1840,
     dailyDate: todayKey(),
-    motto: '가운데만 10번 찬다',
+    motto: 'Center 10 times in a row',
     jerseyColor: '#eab308',
     kickHistory: ['center', 'center', 'left', 'center', 'right', 'center', 'center', 'left'],
     keepHistory: ['left', 'center', 'right', 'center', 'left', 'center', 'right', 'center'],
   },
   {
     name: 'YASHIN_BLOX',
+    country: 'DE',
     elo: 1765,
     streak: 7,
     bestStreak: 9,
@@ -36,13 +38,14 @@ const SEED_PLAYERS = [
     dailyWins: 5,
     dailyElo: 1765,
     dailyDate: todayKey(),
-    motto: '오른쪽은 절대 안 뚫림',
+    motto: 'Right corner is a brick wall',
     jerseyColor: '#ef4444',
     kickHistory: ['right', 'left', 'right', 'right', 'center', 'right', 'left', 'right'],
     keepHistory: ['right', 'right', 'left', 'right', 'center', 'right', 'right', 'left'],
   },
   {
     name: 'MIND_READER',
+    country: 'US',
     elo: 1690,
     streak: 5,
     bestStreak: 8,
@@ -51,13 +54,14 @@ const SEED_PLAYERS = [
     dailyWins: 4,
     dailyElo: 1690,
     dailyDate: todayKey(),
-    motto: '니 패턴 다 보인다',
+    motto: 'I see your pattern',
     jerseyColor: '#8b5cf6',
     kickHistory: ['left', 'right', 'center', 'left', 'right', 'left', 'center', 'right'],
     keepHistory: ['center', 'left', 'right', 'left', 'center', 'right', 'left', 'center'],
   },
   {
     name: 'SONNY_777',
+    country: 'GB',
     elo: 1610,
     streak: 4,
     bestStreak: 6,
@@ -66,13 +70,14 @@ const SEED_PLAYERS = [
     dailyWins: 3,
     dailyElo: 1610,
     dailyDate: todayKey(),
-    motto: '감아차기 장인',
+    motto: 'Top bins only',
     jerseyColor: '#0ea5e9',
     kickHistory: ['left', 'left', 'right', 'left', 'center', 'left', 'left', 'right'],
     keepHistory: ['left', 'right', 'left', 'center', 'right', 'left', 'right', 'left'],
   },
   {
     name: 'PANENKA_BOY',
+    country: 'BR',
     elo: 1520,
     streak: 2,
     bestStreak: 4,
@@ -81,7 +86,7 @@ const SEED_PLAYERS = [
     dailyWins: 2,
     dailyElo: 1520,
     dailyDate: todayKey(),
-    motto: '심장 쫄깃한 맛',
+    motto: 'Joga Bonito!',
     jerseyColor: '#10b981',
     kickHistory: ['center', 'left', 'center', 'right', 'center', 'left', 'center', 'center'],
     keepHistory: ['center', 'center', 'left', 'right', 'center', 'left', 'center', 'right'],
@@ -133,15 +138,19 @@ export class RankingStore {
     }
   }
 
-  getOrCreatePlayer(rawName, motto) {
+  getOrCreatePlayer(rawName, motto, country) {
     const name = sanitizeName(rawName);
     const key = name.toLowerCase();
     const today = todayKey();
+    const cleanCountry = typeof country === 'string' && /^[A-Z]{2}$/.test(country.trim().toUpperCase())
+      ? country.trim().toUpperCase()
+      : null;
     let p = this.players[key];
     if (!p) {
       const color = JERSEY_PALETTE[Object.keys(this.players).length % JERSEY_PALETTE.length];
       p = {
         name,
+        country: cleanCountry || 'KR',
         elo: 1500,
         streak: 0,
         bestStreak: 0,
@@ -150,7 +159,7 @@ export class RankingStore {
         dailyWins: 0,
         dailyElo: 1500,
         dailyDate: today,
-        motto: (motto || '심리전은 내가 이긴다').trim().slice(0, 22),
+        motto: (motto || 'Mind game champion').trim().slice(0, 22),
         jerseyColor: color,
         kickHistory: [],
         keepHistory: [],
@@ -159,6 +168,8 @@ export class RankingStore {
       this.save();
     } else {
       p.name = name;
+      if (cleanCountry) p.country = cleanCountry;
+      else if (!p.country) p.country = 'KR';
       if (motto && motto.trim()) {
         p.motto = motto.trim().slice(0, 22);
       }
@@ -237,6 +248,7 @@ export class RankingStore {
     return sorted.slice(0, limit).map((p, idx) => ({
       rank: idx + 1,
       name: p.name,
+      country: p.country || 'KR',
       elo: p.elo,
       streak: p.streak,
       wins: tab === 'daily' ? p.dailyWins : p.wins,
