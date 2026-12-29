@@ -12,6 +12,13 @@ import {
   notifyDiscord,
   verifyMoRWebhookSignature,
 } from './adStore.mjs';
+import { createPaddleTransaction, getPaddlePublicConfig } from './paddle.mjs';
+import {
+  renderPricingPage,
+  renderPrivacyPage,
+  renderRefundPage,
+  renderTermsPage,
+} from './legalPages.mjs';
 import { createServerBot, getBotTaunt, pickBotWorldMove } from './botEngine.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -535,6 +542,30 @@ const server = http.createServer(async (req, res) => {
 
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
+  // Serve Paddle domain-approval legal & pricing pages directly (SSR HTML, zero JS required)
+  if (req.method === 'GET') {
+    if (url.pathname === '/pricing') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(renderPricingPage());
+      return;
+    }
+    if (url.pathname === '/terms') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(renderTermsPage());
+      return;
+    }
+    if (url.pathname === '/privacy') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(renderPrivacyPage());
+      return;
+    }
+    if (url.pathname === '/refund') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(renderRefundPage());
+      return;
+    }
+  }
+
   if (url.pathname.startsWith('/api/')) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
@@ -582,16 +613,49 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      // === PAYMENT PUBLIC CONFIG (safe Paddle client token + env) ===
+      if (url.pathname === '/api/payments/config' && req.method === 'GET') {
+        res.end(JSON.stringify(getPaddlePublicConfig()));
+        return;
+      }
+
       if (url.pathname === '/api/ads/submit' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const submission = adStore.submitAdRequest(body);
+
+        // If Paddle Billing API key is configured, create dynamic Transaction for exact USD amount!
+        let paddleTransactionId = null;
+        if (process.env.PADDLE_API_KEY) {
+          try {
+            const txn = await createPaddleTransaction({
+              submissionId: submission.id,
+              slotId: submission.slotId,
+              slotLabel: submission.slotLabel,
+              brandName: submission.brandName,
+              days: submission.days,
+              totalPriceUsd: submission.totalPriceUsd,
+              customerEmail: submission.contact,
+            });
+            if (txn?.transactionId) {
+              paddleTransactionId = txn.transactionId;
+              submission.paddleTransactionId = txn.transactionId;
+              submission.paymentProvider = 'paddle';
+              submission.paymentStatus = 'awaiting_payment';
+              if (txn.checkoutUrl) submission.checkoutUrl = txn.checkoutUrl;
+              adStore.save();
+            }
+          } catch (paddleErr) {
+            console.error('[paddle] createTransaction error:', paddleErr);
+          }
+        }
+
         broadcastServerState();
         notifyDiscord(
           DISCORD_WEBHOOK_URL,
           `📢 **New LED Ad Booking** (${submission.slotLabel})\nBrand: **${submission.brandName}** — "${submission.tagline}"\nPrice: **$${submission.totalPriceUsd}** (${submission.days}d) · Payment: \`${submission.paymentStatus}\`\nID: \`${submission.id}\``,
         );
         res.statusCode = 201;
-        res.end(JSON.stringify({ ok: true, submission }));
+        res.end(JSON.stringify({ ok: true, submission, paddleTransactionId }));
         return;
       }
 
