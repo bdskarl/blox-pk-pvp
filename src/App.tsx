@@ -1219,6 +1219,28 @@ export default function App() {
                 <Megaphone size={16} />
                 {t.adMarketBannerBtn}
               </button>
+
+              {/* Paddle Domain Approval Legal & Pricing Footer Links */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  fontSize: 11,
+                  color: '#94a3b8',
+                  paddingTop: 6,
+                  borderTop: '1px solid rgba(148,163,184,0.16)',
+                }}
+              >
+                <a href="/pricing" style={{ color: '#94a3b8', textDecoration: 'none' }}>Pricing</a>
+                <span>·</span>
+                <a href="/terms" style={{ color: '#94a3b8', textDecoration: 'none' }}>Terms</a>
+                <span>·</span>
+                <a href="/privacy" style={{ color: '#94a3b8', textDecoration: 'none' }}>Privacy</a>
+                <span>·</span>
+                <a href="/refund" style={{ color: '#94a3b8', textDecoration: 'none' }}>Refund Policy</a>
+              </div>
             </div>
           </div>
         </div>
