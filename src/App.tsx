@@ -19,10 +19,12 @@ import {
   WifiOff,
   DoorOpen,
   Globe,
+  Share2,
 } from 'lucide-react';
 import {
   AdAnalyticsSummary,
   AdBoardSlot,
+  COUNTRY_OPTIONS,
   DEFAULT_AD_BOARDS,
   Direction,
   INITIAL_LEADERBOARD,
@@ -31,6 +33,7 @@ import {
   MatchPhase,
   RoundSummary,
   TurnRole,
+  getFlagEmoji,
 } from './types';
 import { DIR_LABEL_BY_LANG, Lang, TAUNTS_BY_LANG, UI_TEXT, detectInitialLang } from './i18n';
 import AdStudioModal from './components/AdStudioModal';
@@ -68,6 +71,27 @@ function getInitialNickname(): string {
   return `STRIKER_${Math.floor(100 + Math.random() * 900)}`;
 }
 
+function getInitialCountry(): string {
+  try {
+    const saved = localStorage.getItem('bloxpk_country');
+    if (saved && COUNTRY_OPTIONS.some((c) => c.code === saved)) return saved;
+  } catch {
+    // ignore
+  }
+  if (typeof navigator !== 'undefined') {
+    const lang = navigator.language?.toLowerCase() || '';
+    if (lang.startsWith('ko')) return 'KR';
+    if (lang.startsWith('ja')) return 'JP';
+    if (lang.startsWith('pt')) return 'BR';
+    if (lang.startsWith('de')) return 'DE';
+    if (lang.startsWith('fr')) return 'FR';
+    if (lang.startsWith('es')) return 'ES';
+    if (lang.startsWith('vi')) return 'VN';
+    if (lang.startsWith('th')) return 'TH';
+  }
+  return 'US';
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<StadiumScene | null>(null);
@@ -85,6 +109,7 @@ export default function App() {
 
   // Player profile & ranking
   const [playerName, setPlayerName] = useState<string>(getInitialNickname);
+  const [playerCountry, setPlayerCountry] = useState<string>(getInitialCountry);
   const [playerMotto, setPlayerMotto] = useState('Mind game champion');
   const [playerElo, setPlayerElo] = useState(1500);
   const [playerStreak, setPlayerStreak] = useState(0);
@@ -108,6 +133,7 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [patternExpanded, setPatternExpanded] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
   const [hostedRoomCode, setHostedRoomCode] = useState<string | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
@@ -152,6 +178,8 @@ export default function App() {
   // Refs for fresh state inside WS event listener
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
+  const playerCountryRef = useRef(playerCountry);
+  playerCountryRef.current = playerCountry;
   const playerMottoRef = useRef(playerMotto);
   playerMottoRef.current = playerMotto;
   const opponentRef = useRef(opponent);
@@ -162,14 +190,15 @@ export default function App() {
 
   const isSuddenDeath = roundNumber > BASE_ROUNDS;
 
-  // Save nickname locally
+  // Save nickname & country locally
   useEffect(() => {
     try {
       if (playerName.trim()) localStorage.setItem('bloxpk_name', playerName.trim());
+      localStorage.setItem('bloxpk_country', playerCountry);
     } catch {
       // ignore
     }
-  }, [playerName]);
+  }, [playerName, playerCountry]);
 
   // Detect ?room=XXXXX invite query parameter on load
   useEffect(() => {
@@ -394,11 +423,11 @@ export default function App() {
     const client = new PvpClient(handleEvent, (isConn) => {
       setConnected(isConn);
       if (isConn) {
-        client.hello(playerNameRef.current, playerMottoRef.current);
+        client.hello(playerNameRef.current, playerMottoRef.current, playerCountryRef.current);
         if (pendingAutoJoinRoomRef.current) {
           const code = pendingAutoJoinRoomRef.current;
           pendingAutoJoinRoomRef.current = null;
-          client.joinRoom(code, playerNameRef.current, playerMottoRef.current);
+          client.joinRoom(code, playerNameRef.current, playerMottoRef.current, playerCountryRef.current);
         }
       }
     });
@@ -449,17 +478,17 @@ export default function App() {
     soundEngine.playClick();
     setRoomError(null);
     setHostedRoomCode(null);
-    setMatchStatusText('실시간 PvP 매칭 큐 입장 중...');
+    setMatchStatusText(lang === 'ko' ? '실시간 PvP 매칭 큐 입장 중...' : 'Joining global PvP queue...');
     setPhase('matching');
-    clientRef.current?.quickMatch(playerName, playerMotto);
+    clientRef.current?.quickMatch(playerName, playerMotto, playerCountry);
   };
 
   const handleCreateRoom = () => {
     soundEngine.playClick();
     setRoomError(null);
-    setMatchStatusText('친구 초대 방 생성 중...');
+    setMatchStatusText(lang === 'ko' ? '친구 초대 방 생성 중...' : 'Creating friend room...');
     setPhase('matching');
-    clientRef.current?.createRoom(playerName, playerMotto);
+    clientRef.current?.createRoom(playerName, playerMotto, playerCountry);
   };
 
   const handleJoinRoomByCode = () => {
@@ -467,9 +496,9 @@ export default function App() {
     if (!code) return;
     soundEngine.playClick();
     setRoomError(null);
-    setMatchStatusText(`방 [${code}] 입장 중...`);
+    setMatchStatusText(lang === 'ko' ? `방 [${code}] 입장 중...` : `Joining room [${code}]...`);
     setPhase('matching');
-    clientRef.current?.joinRoom(code, playerName, playerMotto);
+    clientRef.current?.joinRoom(code, playerName, playerMotto, playerCountry);
   };
 
   const handleCancelMatch = () => {
@@ -557,6 +586,31 @@ export default function App() {
   const oppScore = oppShots.filter((s) => s === 'goal').length;
   const displayDots = Math.max(BASE_ROUNDS, playerShots.length, oppShots.length);
 
+  // Build Wordle-style viral result share card text
+  const myFlag = getFlagEmoji(playerCountry);
+  const oppFlag = getFlagEmoji(opponent.country);
+  const formatShotEmojiRow = (shots: KickOutcome[]) => {
+    const len = Math.max(BASE_ROUNDS, shots.length);
+    return Array.from({ length: len })
+      .map((_, i) => (shots[i] === 'goal' ? '🟢' : shots[i] === 'saved' ? '🔴' : '⬜'))
+      .join('');
+  };
+  const shareResultText = useMemo(() => {
+    const header = winner === 'you' ? `🏆 BLOX PK WIN (${finalScores.you}:${finalScores.opp})` : `⚽ BLOX PK (${finalScores.you}:${finalScores.opp})`;
+    const pRow = `${myFlag} ${formatShotEmojiRow(playerShots)}`;
+    const oRow = `${oppFlag} ${formatShotEmojiRow(oppShots)} vs ${opponent.name}`;
+    const streakLine = playerStreak > 0 ? `🔥 ${playerStreak} Win Streak · ELO ${playerElo}` : `⚡ ELO ${playerElo}`;
+    const playUrl = typeof window !== 'undefined' ? window.location.origin : 'https://blox-pk-pvp.onrender.com';
+    return `${header}\n${pRow}\n${oRow}\n${streakLine}\n1v1 me 👉 ${playUrl}`;
+  }, [winner, finalScores, myFlag, oppFlag, playerShots, oppShots, opponent.name, playerStreak, playerElo]);
+
+  const handleCopyShareResult = () => {
+    navigator.clipboard?.writeText(shareResultText).catch(() => {});
+    setCopiedShare(true);
+    soundEngine.playClick();
+    window.setTimeout(() => setCopiedShare(false), 2200);
+  };
+
   return (
     <div className="game-shell">
       {/* 3D Roblox Stadium WebGL Canvas */}
@@ -610,7 +664,7 @@ export default function App() {
           <div className="blox-panel scoreboard">
             <div className="team-col">
               <div className="team-name" style={{ color: '#60a5fa' }}>
-                <span>{playerName}</span>
+                <span>{myFlag} {playerName}</span>
                 {playerRole === 'kicker' && <span style={{ fontSize: 11 }}>⚽</span>}
               </div>
               <div className="dots-row">
@@ -647,7 +701,7 @@ export default function App() {
             <div className="team-col right">
               <div className="team-name" style={{ color: '#fb7185' }}>
                 {playerRole === 'keeper' && <span style={{ fontSize: 11 }}>⚽</span>}
-                <span>{opponent.name}</span>
+                <span>{opponent.name} {oppFlag}</span>
               </div>
               <div className="dots-row">
                 {Array.from({ length: displayDots }).map((_, i) => (
@@ -949,7 +1003,29 @@ export default function App() {
                 </p>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '112px 1fr 1fr', gap: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                    {lang === 'ko' ? '국가' : 'Country'}
+                  </label>
+                  <select
+                    className="text-input"
+                    style={{ padding: '10px 8px', cursor: 'pointer' }}
+                    value={playerCountry}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setPlayerCountry(next);
+                      clientRef.current?.hello(playerName, playerMotto, next);
+                    }}
+                    data-testid="country-select"
+                  >
+                    {COUNTRY_OPTIONS.map((c) => (
+                      <option key={c.code} value={c.code} style={{ background: '#0f172a', color: '#f8fafc' }}>
+                        {c.flag} {c.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
                     {t.nicknameLabel}
@@ -959,7 +1035,7 @@ export default function App() {
                     value={playerName}
                     maxLength={14}
                     onChange={(e) => setPlayerName(e.target.value)}
-                    onBlur={() => clientRef.current?.hello(playerName, playerMotto)}
+                    onBlur={() => clientRef.current?.hello(playerName, playerMotto, playerCountry)}
                     data-testid="nickname-input"
                   />
                 </div>
@@ -972,7 +1048,7 @@ export default function App() {
                     value={playerMotto}
                     maxLength={22}
                     onChange={(e) => setPlayerMotto(e.target.value)}
-                    onBlur={() => clientRef.current?.hello(playerName, playerMotto)}
+                    onBlur={() => clientRef.current?.hello(playerName, playerMotto, playerCountry)}
                   />
                 </div>
               </div>
@@ -1119,10 +1195,10 @@ export default function App() {
                         <div>
                           <div style={{ fontSize: 13, fontWeight: 800 }}>
                             {entry.rank === 1 && '👑 '}
-                            {entry.name}
+                            {getFlagEmoji(entry.country)} {entry.name}
                           </div>
                           <div style={{ fontSize: 10, color: '#94a3b8' }}>
-                            {rankingTab === 'daily' ? `오늘 ${entry.wins}승` : `${entry.wins}승 ${entry.losses}패`} · {entry.streak}연승
+                            {rankingTab === 'daily' ? `${entry.wins}W today` : `${entry.wins}W ${entry.losses}L`} · {entry.streak}🔥
                           </div>
                         </div>
                       </div>
@@ -1165,14 +1241,57 @@ export default function App() {
             <div style={{ fontSize: 32, fontWeight: 900, margin: '10px 0' }}>
               {finalScores.you} : {finalScores.opp}
             </div>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 16, fontSize: 13, color: '#cbd5e1', marginBottom: 18 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 16, fontSize: 13, color: '#cbd5e1', marginBottom: 14 }}>
               <span>
                 ELO: <b>{playerElo}</b>{' '}
                 <span style={{ color: lastEloDelta >= 0 ? '#4ade80' : '#f87171', fontWeight: 900 }}>
                   ({lastEloDelta >= 0 ? `+${lastEloDelta}` : lastEloDelta})
                 </span>
               </span>
-              <span>연승: <b>{playerStreak}연승</b></span>
+              <span>{lang === 'ko' ? `연승: ${playerStreak}연승` : `Streak: ${playerStreak}🔥`}</span>
+            </div>
+
+            {/* Wordle-Style Viral Share Result Card */}
+            <div
+              style={{
+                background: 'rgba(2, 6, 23, 0.72)',
+                border: '1.5px solid rgba(56, 189, 248, 0.45)',
+                borderRadius: 12,
+                padding: '10px 12px',
+                marginBottom: 12,
+                textAlign: 'left',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: 12,
+                lineHeight: 1.55,
+                whiteSpace: 'pre-line',
+                color: '#e2e8f0',
+              }}
+              data-testid="share-card-preview"
+            >
+              {shareResultText}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+              <button
+                className="blox-btn"
+                style={{ flex: 1, padding: '10px 12px', fontSize: 13, background: '#0284c7', color: '#ffffff' }}
+                onClick={handleCopyShareResult}
+                data-testid="copy-share-btn"
+              >
+                {copiedShare ? <Check size={15} /> : <Share2 size={15} />}
+                {copiedShare
+                  ? (lang === 'ko' ? '결과 카드 복사됨!' : 'Copied Result Card!')
+                  : (lang === 'ko' ? '결과 카드 복사 (SNS/디스코드)' : 'Copy Result Card')}
+              </button>
+              <a
+                href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareResultText)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="blox-btn"
+                style={{ padding: '10px 14px', fontSize: 13, background: '#0f172a', color: '#f8fafc', border: '1.5px solid rgba(148,163,184,0.35)', textDecoration: 'none' }}
+              >
+                𝕏 Share
+              </a>
             </div>
 
             {featuredSponsor && (
