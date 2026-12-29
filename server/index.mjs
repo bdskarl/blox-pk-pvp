@@ -150,6 +150,7 @@ function createParticipant(session, isBot = false, botData = null) {
       isBot: true,
       botData,
       name: botData.name,
+      country: botData.country || 'BR',
       elo: botData.elo,
       streak: botData.streak,
       motto: botData.motto,
@@ -159,12 +160,13 @@ function createParticipant(session, isBot = false, botData = null) {
       locked: false,
     };
   }
-  const profile = store.getOrCreatePlayer(session.name, session.motto);
+  const profile = store.getOrCreatePlayer(session.name, session.motto, session.country);
   return {
     ws: session.ws,
     isBot: false,
     botData: null,
     name: profile.name,
+    country: profile.country || 'KR',
     elo: profile.elo,
     streak: profile.streak,
     motto: profile.motto,
@@ -235,6 +237,7 @@ function startMatch(sessionA, sessionB, isBotMatch = false, roomCode = null) {
       timeLeft: TURN_SECONDS,
       yourProfile: {
         name: self.name,
+        country: self.country,
         elo: self.elo,
         streak: self.streak,
         jerseyColor: self.jerseyColor,
@@ -243,6 +246,7 @@ function startMatch(sessionA, sessionB, isBotMatch = false, roomCode = null) {
       },
       opponent: {
         name: opp.name,
+        country: opp.country,
         elo: opp.elo,
         streak: opp.streak,
         motto: opp.motto,
@@ -710,7 +714,8 @@ wss.on('connection', (ws) => {
   const session = {
     ws,
     name: `STRIKER_${Math.floor(100 + Math.random() * 900)}`,
-    motto: '심리전은 내가 이긴다',
+    country: 'KR',
+    motto: 'Mind game champion',
     matchId: null,
     seat: null,
   };
@@ -730,7 +735,8 @@ wss.on('connection', (ws) => {
     if (type === 'hello') {
       if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
       if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
-      const profile = store.getOrCreatePlayer(session.name, session.motto);
+      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
+      const profile = store.getOrCreatePlayer(session.name, session.motto, session.country);
       send(ws, 'profile_sync', { profile });
       broadcastServerState();
       return;
@@ -739,6 +745,7 @@ wss.on('connection', (ws) => {
     if (type === 'quick_match') {
       if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
       if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
       handlePlayerLeaveMatch(ws);
       removeFromQueue(ws);
       removeHostedRooms(ws);
@@ -784,6 +791,7 @@ wss.on('connection', (ws) => {
     if (type === 'create_room') {
       if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
       if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
       handlePlayerLeaveMatch(ws);
       removeFromQueue(ws);
       removeHostedRooms(ws);
@@ -797,6 +805,7 @@ wss.on('connection', (ws) => {
     if (type === 'join_room') {
       if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
       if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
       const code = String(msg.code || '').trim().toUpperCase();
       const room = inviteRooms.get(code);
       if (!room || room.hostWs.readyState !== 1) {
