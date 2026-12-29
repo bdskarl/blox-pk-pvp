@@ -307,12 +307,17 @@ export class AdStore {
 
   getFullBoards(champion) {
     this.purgeExpiredSlots();
+    const flagMap = {
+      KR: '🇰🇷', US: '🇺🇸', BR: '🇧🇷', GB: '🇬🇧', JP: '🇯🇵', DE: '🇩🇪', FR: '🇫🇷', ES: '🇪🇸',
+      AR: '🇦🇷', PT: '🇵🇹', IT: '🇮🇹', MX: '🇲🇽', VN: '🇻🇳', TH: '🇹🇭', ID: '🇮🇩', CA: '🇨🇦',
+    };
+    const champFlag = flagMap[champion?.country] || '🌍';
     const champSlot = {
       id: 'tier1-2-champ',
       tier: 1,
       positionIndex: 10,
       isChampionSlot: true,
-      brandName: `👑 #1: ${champion?.name || 'KICK_GOD_KR'}`,
+      brandName: `👑 ${champFlag} ${champion?.name || 'KICK_GOD_KR'}`,
       tagline: `${champion?.streak ?? 0} Win Streak · "${champion?.motto || 'Unstoppable'}"`,
       bgColor: '#451a03',
       accentColor: '#facc15',
