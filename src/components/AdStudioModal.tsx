@@ -22,14 +22,22 @@ interface AdStudioModalProps {
 }
 
 const SLOT_META: Record<string, { labelEn: string; labelKo: string; dailyUsd: number }> = {
-  'ad-left-outer': { labelEn: 'Left Outer #1', labelKo: '좌측 외곽 #1', dailyUsd: 7 },
-  'ad-left-inner': { labelEn: 'Left Prime #2 (Hot)', labelKo: '좌측 골대옆 #2 (인기)', dailyUsd: 12 },
-  'ad-right-inner': { labelEn: 'Right Prime #4 (Hot)', labelKo: '우측 골대옆 #4 (인기)', dailyUsd: 12 },
-  'ad-right-outer': { labelEn: 'Right Outer #5', labelKo: '우측 외곽 #5', dailyUsd: 7 },
+  'tier3-left':   { labelEn: 'Skyline Giant Left',   labelKo: '3층 초대형 좌측',     dailyUsd: 16 },
+  'tier3-center': { labelEn: 'Skyline MEGA Center',  labelKo: '3층 최상단 메가 중앙', dailyUsd: 29 },
+  'tier3-right':  { labelEn: 'Skyline Giant Right',  labelKo: '3층 초대형 우측',     dailyUsd: 16 },
+  'tier2-0':      { labelEn: 'Upper Left #1',        labelKo: '2층 좌측 외곽',       dailyUsd: 10 },
+  'tier2-1':      { labelEn: 'Upper Goal Left #2',   labelKo: '2층 골대위 좌측',     dailyUsd: 18 },
+  'tier2-2':      { labelEn: 'Upper Goal CENTER',    labelKo: '2층 골대 바로위 중앙', dailyUsd: 24 },
+  'tier2-3':      { labelEn: 'Upper Goal Right #4',  labelKo: '2층 골대위 우측',     dailyUsd: 18 },
+  'tier2-4':      { labelEn: 'Upper Right #5',       labelKo: '2층 우측 외곽',       dailyUsd: 10 },
+  'tier1-0':      { labelEn: 'Pitch Left Outer',     labelKo: '1층 피치 좌측 외곽',  dailyUsd: 7 },
+  'tier1-1':      { labelEn: 'Pitch Left Prime',     labelKo: '1층 골대옆 좌측',     dailyUsd: 12 },
+  'tier1-3':      { labelEn: 'Pitch Right Prime',    labelKo: '1층 골대옆 우측',     dailyUsd: 12 },
+  'tier1-4':      { labelEn: 'Pitch Right Outer',    labelKo: '1층 피치 우측 외곽',  dailyUsd: 7 },
 };
 
 function calcPriceUsd(slotId: string, days: number): number {
-  const daily = SLOT_META[slotId]?.dailyUsd ?? 7;
+  const daily = SLOT_META[slotId]?.dailyUsd ?? 10;
   if (days === 7) return Math.round(daily * 7 * 0.8);
   if (days === 30) return Math.round(daily * 30 * 0.65);
   return daily;
@@ -45,7 +53,7 @@ export default function AdStudioModal({
   const isKo = lang === 'ko';
   const [tab, setTab] = useState<'book' | 'analytics' | 'admin'>('book');
 
-  const [slotId, setSlotId] = useState('ad-left-inner');
+  const [slotId, setSlotId] = useState('tier2-2');
   const [days, setDays] = useState<1 | 7 | 30>(7);
   const [brandName, setBrandName] = useState('MY INDIE GAME');
   const [tagline, setTagline] = useState(isKo ? '지금 무료 플레이해보세요! 🔥' : 'Play Free in Browser Now! 🔥');
@@ -62,7 +70,6 @@ export default function AdStudioModal({
     submissionId?: string;
   } | null>(null);
 
-  // Admin moderation state
   const [adminKey, setAdminKey] = useState('bloxpk-admin');
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
@@ -70,6 +77,9 @@ export default function AdStudioModal({
 
   const totalPriceUsd = calcPriceUsd(slotId, days);
   const paidSlots = adBoards.filter((s) => !s.isChampionSlot);
+  const tier3 = adBoards.filter((s) => s.tier === 3);
+  const tier2 = adBoards.filter((s) => s.tier === 2);
+  const tier1 = adBoards.filter((s) => s.tier === 1);
 
   const loadAdminData = async (key = adminKey) => {
     setAdminLoading(true);
@@ -125,8 +135,8 @@ export default function AdStudioModal({
           submissionId: sub.id,
           msg: sub.checkoutUrl
             ? isKo
-              ? `예약 생성 완료 ($${sub.totalPriceUsd})! 아래 결제 버튼으로 카드/Apple Pay/PayPal 결제를 완료하세요.`
-              : `Booking created ($${sub.totalPriceUsd})! Complete global checkout below via Card / Apple Pay / PayPal.`
+              ? `예약 생성 완료 ($${sub.totalPriceUsd})! 아래 결제 버튼으로 카드/Apple Pay/Google Pay 결제를 완료하세요.`
+              : `Booking created ($${sub.totalPriceUsd})! Complete global checkout below via Card / Apple Pay / Google Pay.`
             : isKo
               ? `예약 신청 완료 ($${sub.totalPriceUsd} · ID: ${sub.id}) — 관리자 승인 즉시 전 세계 3D 경기장에 송출됩니다.`
               : `Booked ($${sub.totalPriceUsd} · ID: ${sub.id}) — Goes live across all 3D stadiums right after admin review!`,
@@ -162,6 +172,46 @@ export default function AdStudioModal({
     }
   };
 
+  const renderSlotBtn = (slot: AdBoardSlot) => {
+    const isChamp = Boolean(slot.isChampionSlot);
+    const active = slot.id === slotId;
+    const meta = SLOT_META[slot.id];
+    return (
+      <button
+        type="button"
+        key={slot.id}
+        disabled={isChamp}
+        onClick={() => setSlotId(slot.id)}
+        style={{
+          padding: slot.tier === 3 ? '9px 6px' : '7px 4px',
+          borderRadius: 9,
+          border: active
+            ? '2px solid #38bdf8'
+            : isChamp
+              ? '1.5px solid #facc15'
+              : '1.5px solid rgba(148,163,184,0.28)',
+          background: active
+            ? 'rgba(56,189,248,0.25)'
+            : isChamp
+              ? 'rgba(234,179,8,0.16)'
+              : 'rgba(2,6,23,0.62)',
+          color: '#f8fafc',
+          cursor: isChamp ? 'not-allowed' : 'pointer',
+          fontSize: 10,
+          fontWeight: 800,
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {isChamp ? '👑 #1 Champ' : slot.tier === 3 ? `★ ${meta?.labelEn.replace('Skyline ', '')}` : slot.brandName.slice(0, 10)}
+        </div>
+        <div style={{ fontSize: 10, color: isChamp ? '#fde047' : '#38bdf8', marginTop: 2 }}>
+          {isChamp ? (isKo ? '1위 무료' : 'Free') : `$${meta?.dailyUsd ?? 10}/d`}
+        </div>
+      </button>
+    );
+  };
+
   return (
     <div className="overlay-backdrop modal-top" onClick={onClose}>
       <div className="blox-panel modal-card" onClick={(e) => e.stopPropagation()} data-testid="ad-studio-modal">
@@ -169,12 +219,12 @@ export default function AdStudioModal({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 10 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 19, fontWeight: 900 }}>
-              {isKo ? '📢 글로벌 LED 광고판 마켓 (USD)' : '📢 Global Stadium LED Ad Market'}
+              {isKo ? '📢 3단 메가 LED 광고판 마켓 (12슬롯 · USD)' : '📢 3-Tier Mega LED Ad Wall (12 Slots · USD)'}
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: 12, color: '#94a3b8' }}>
               {isKo
-                ? 'Card · Apple Pay · PayPal (Lemon Squeezy 글로벌 결제 지원) → 승인 즉시 3D 경기장 송출'
-                : 'Self-serve billboard behind the goal · Card / Apple Pay / PayPal · Live in all 3D matches after quick review'}
+                ? 'Polar.sh · Creem.io · Paddle 글로벌 MoR 결제 지원 → 승인 즉시 전 세계 3D 경기장 송출'
+                : 'Global MoR Checkout (Polar / Creem / Paddle) · Card / Apple Pay / Google Pay · Instant 3D Sync'}
             </p>
           </div>
           <button
@@ -188,7 +238,7 @@ export default function AdStudioModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 14 }}>
           <button
             className="blox-btn"
             style={{ padding: '10px 8px', fontSize: 13, background: tab === 'book' ? '#7c3aed' : '#1e293b', color: '#ffffff' }}
@@ -196,7 +246,7 @@ export default function AdStudioModal({
             data-testid="tab-ad-book"
           >
             <Megaphone size={15} />
-            {isKo ? '광고 신청' : 'Book Ad'}
+            {isKo ? '광고 신청 (12슬롯)' : 'Book Ad (12)'}
           </button>
           <button
             className="blox-btn"
@@ -218,58 +268,36 @@ export default function AdStudioModal({
           </button>
         </div>
 
-        {/* TAB 1: SELF-SERVE GLOBAL BOOKING */}
+        {/* TAB 1: 3-TIER SELF-SERVE BOOKING */}
         {tab === 'book' && (
-          <form onSubmit={handleSubmitAd} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-            <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: '#94a3b8', marginBottom: 6 }}>
-                {isKo ? '1. 골대 뒤 노출 위치 선택 (중앙은 글로벌 1위 무료 전용)' : '1. Choose Behind-the-Goal Slot (Center is reserved for #1 Global Champ)'}
+          <form onSubmit={handleSubmitAd} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+            {/* Interactive 3-Tier Mega Wall Map */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#94a3b8', display: 'flex', justifyContent: 'space-between' }}>
+                <span>{isKo ? '1. 3단 메가 LED 월 위치 선택' : '1. Pick Your Slot on the 3-Tier Mega LED Wall'}</span>
+                <span style={{ color: '#38bdf8' }}>
+                  {isKo ? SLOT_META[slotId]?.labelKo : SLOT_META[slotId]?.labelEn}
+                </span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
-                {adBoards.map((slot) => {
-                  const isChamp = Boolean(slot.isChampionSlot);
-                  const active = slot.id === slotId;
-                  const meta = SLOT_META[slot.id];
-                  return (
-                    <button
-                      type="button"
-                      key={slot.id}
-                      disabled={isChamp}
-                      onClick={() => setSlotId(slot.id)}
-                      style={{
-                        padding: '8px 4px',
-                        borderRadius: 10,
-                        border: active
-                          ? '2px solid #38bdf8'
-                          : isChamp
-                            ? '1.5px solid #facc15'
-                            : '1.5px solid rgba(148,163,184,0.28)',
-                        background: active
-                          ? 'rgba(56,189,248,0.22)'
-                          : isChamp
-                            ? 'rgba(234,179,8,0.16)'
-                            : 'rgba(2,6,23,0.6)',
-                        color: '#f8fafc',
-                        cursor: isChamp ? 'not-allowed' : 'pointer',
-                        fontSize: 11,
-                        fontWeight: 800,
-                      }}
-                    >
-                      <div>{isChamp ? '👑 #1' : `#${slot.positionIndex + 1}`}</div>
-                      <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
-                        {isChamp ? (isKo ? '1위 무료' : 'Champ Free') : `$${meta?.dailyUsd ?? 7}/day`}
-                      </div>
-                    </button>
-                  );
-                })}
+              {/* Tier 3: 3 Giant Screens */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.25fr 1fr', gap: 5 }}>
+                {tier3.map(renderSlotBtn)}
+              </div>
+              {/* Tier 2: 5 Upper Prime Screens (Above Goal Crossbar) */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 5 }}>
+                {tier2.map(renderSlotBtn)}
+              </div>
+              {/* Tier 1: 5 Pitch-Side Screens (Center = #1 Champ) */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 5 }}>
+                {tier1.map(renderSlotBtn)}
               </div>
             </div>
 
-            {/* Live LED Board Preview */}
+            {/* Live LED Preview */}
             <div
               style={{
                 borderRadius: 12,
-                padding: '14px 16px',
+                padding: '12px 16px',
                 background: `linear-gradient(135deg, ${bgColor}, #020617)`,
                 borderTop: `4px solid ${accentColor}`,
                 borderBottom: `4px solid ${accentColor}`,
@@ -280,71 +308,57 @@ export default function AdStudioModal({
               <span
                 style={{
                   position: 'absolute',
-                  top: 8,
+                  top: 7,
                   left: 10,
                   padding: '2px 7px',
                   borderRadius: 4,
                   background: accentColor,
                   color: '#09090b',
-                  fontSize: 10,
+                  fontSize: 9,
                   fontWeight: 900,
                 }}
               >
                 LED PREVIEW
               </span>
-              <div style={{ fontSize: 22, fontWeight: 900, color: '#ffffff', textShadow: `0 0 12px ${accentColor}` }}>
+              <div style={{ fontSize: 20, fontWeight: 900, color: '#ffffff', textShadow: `0 0 12px ${accentColor}` }}>
                 {brandName || 'BRAND NAME'}
               </div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0', marginTop: 4 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0', marginTop: 3 }}>
                 {tagline || 'Your tagline here'}
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
               <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
-                  {isKo ? '브랜드 / 게임 / 채널명' : 'Brand / Game / Channel Name'}
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 3 }}>
+                  {isKo ? '브랜드 / 게임 / 채널명' : 'Brand / Game / Channel'}
                 </label>
-                <input
-                  className="text-input"
-                  value={brandName}
-                  maxLength={24}
-                  required
-                  onChange={(e) => setBrandName(e.target.value)}
-                  data-testid="ad-brand-input"
-                />
+                <input className="text-input" value={brandName} maxLength={24} required onChange={(e) => setBrandName(e.target.value)} data-testid="ad-brand-input" />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 3 }}>
                   {isKo ? '한 줄 홍보 문구' : 'Short Tagline'}
                 </label>
-                <input
-                  className="text-input"
-                  value={tagline}
-                  maxLength={38}
-                  required
-                  onChange={(e) => setTagline(e.target.value)}
-                  data-testid="ad-tagline-input"
-                />
+                <input className="text-input" value={tagline} maxLength={38} required onChange={(e) => setTagline(e.target.value)} data-testid="ad-tagline-input" />
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
               <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 3 }}>
                   {isKo ? '클릭 이동 URL' : 'Destination URL'}
                 </label>
                 <input className="text-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://..." />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
-                  {isKo ? '이메일 (영수증/리포트용)' : 'Email (Receipt & Analytics)'}
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 3 }}>
+                  {isKo ? '이메일 (영수증/리포트용)' : 'Email (Receipt & Report)'}
                 </label>
                 <input className="text-input" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="you@domain.com" />
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <label style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}>{isKo ? '배경' : 'BG'}</label>
                 <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} />
@@ -353,7 +367,7 @@ export default function AdStudioModal({
               </div>
               <input
                 className="text-input"
-                style={{ flex: 1, minWidth: 180, fontSize: 12, padding: '8px 10px' }}
+                style={{ flex: 1, minWidth: 170, fontSize: 12, padding: '7px 10px' }}
                 value={imageUrl}
                 onChange={(e) => setImageUrl(e.target.value)}
                 placeholder={isKo ? '배너 이미지 URL (선택, https://...)' : 'Optional Banner Image URL (https://...)'}
@@ -368,7 +382,7 @@ export default function AdStudioModal({
                   key={d}
                   onClick={() => setDays(d)}
                   style={{
-                    padding: '10px 8px',
+                    padding: '9px 8px',
                     borderRadius: 11,
                     border: days === d ? '2px solid #a855f7' : '1.5px solid rgba(148,163,184,0.28)',
                     background: days === d ? 'rgba(168,85,247,0.22)' : 'rgba(2,6,23,0.55)',
@@ -410,7 +424,7 @@ export default function AdStudioModal({
                     style={{ padding: '9px 14px', background: '#22c55e', color: '#052e16', textDecoration: 'none', fontSize: 13 }}
                   >
                     <ExternalLink size={14} />
-                    {isKo ? 'Lemon Squeezy 글로벌 결제창 열기' : 'Proceed to Lemon Squeezy Checkout'}
+                    {isKo ? '글로벌 결제창 열기 (Card · Apple Pay)' : 'Proceed to Global Checkout'}
                   </a>
                 )}
               </div>
@@ -420,48 +434,48 @@ export default function AdStudioModal({
               type="submit"
               disabled={submitting}
               className="blox-btn"
-              style={{ padding: '13px', fontSize: 15, background: 'linear-gradient(135deg, #7c3aed, #db2777)', color: '#ffffff' }}
+              style={{ padding: '12px', fontSize: 15, background: 'linear-gradient(135deg, #7c3aed, #db2777)', color: '#ffffff' }}
               data-testid="ad-submit-btn"
             >
               <CreditCard size={16} />
               {submitting
                 ? isKo ? '처리 중...' : 'Processing...'
                 : isKo
-                  ? `$${totalPriceUsd} 글로벌 광고 슬롯 예약 (Card · Apple Pay · PayPal)`
-                  : `Book Ad Slot for $${totalPriceUsd} (Card · Apple Pay · PayPal)`}
+                  ? `$${totalPriceUsd} 글로벌 광고 슬롯 예약 (Card · Apple Pay · Google Pay)`
+                  : `Book Ad Slot for $${totalPriceUsd} (Card · Apple Pay · Google Pay)`}
             </button>
           </form>
         )}
 
         {/* TAB 2: ANALYTICS REPORT */}
         {tab === 'analytics' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 11, borderRadius: 12 }}>
                 <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '누적 노출수' : 'Impressions'}</div>
-                <div style={{ fontSize: 20, fontWeight: 900, color: '#38bdf8' }}>
+                <div style={{ fontSize: 19, fontWeight: 900, color: '#38bdf8' }}>
                   {adSummary.totalImpressions.toLocaleString()}
                 </div>
               </div>
-              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 11, borderRadius: 12 }}>
                 <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '누적 클릭수' : 'Clicks'}</div>
-                <div style={{ fontSize: 20, fontWeight: 900, color: '#4ade80' }}>
+                <div style={{ fontSize: 19, fontWeight: 900, color: '#4ade80' }}>
                   {adSummary.totalClicks.toLocaleString()}
                 </div>
               </div>
-              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 11, borderRadius: 12 }}>
                 <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '평균 CTR' : 'Avg CTR'}</div>
-                <div style={{ fontSize: 20, fontWeight: 900, color: '#facc15' }}>{adSummary.avgCtr}%</div>
+                <div style={{ fontSize: 19, fontWeight: 900, color: '#facc15' }}>{adSummary.avgCtr}%</div>
               </div>
-              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 11, borderRadius: 12 }}>
                 <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '승인 매출' : 'Revenue'}</div>
-                <div style={{ fontSize: 20, fontWeight: 900, color: '#c084fc' }}>
+                <div style={{ fontSize: 19, fontWeight: 900, color: '#c084fc' }}>
                   ${adSummary.approvedRevenueUsd.toLocaleString()}
                 </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 330, overflowY: 'auto' }}>
               {paidSlots.map((slot) => {
                 const imp = slot.impressions || 0;
                 const clk = slot.clicks || 0;
@@ -473,19 +487,19 @@ export default function AdStudioModal({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      padding: '11px 14px',
-                      borderRadius: 12,
+                      padding: '9px 12px',
+                      borderRadius: 11,
                       background: 'rgba(2,6,23,0.55)',
                       borderLeft: `4px solid ${slot.accentColor}`,
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 900 }}>
-                        #{slot.positionIndex + 1} · {slot.brandName}
+                      <div style={{ fontSize: 12, fontWeight: 900 }}>
+                        [T{slot.tier}] {slot.brandName}
                       </div>
                       <div style={{ fontSize: 11, color: '#94a3b8' }}>{slot.tagline}</div>
                     </div>
-                    <div style={{ display: 'flex', gap: 14, fontSize: 12, fontWeight: 800 }}>
+                    <div style={{ display: 'flex', gap: 12, fontSize: 11, fontWeight: 800 }}>
                       <span>{isKo ? '노출' : 'Imp'} <b style={{ color: '#38bdf8' }}>{imp.toLocaleString()}</b></span>
                       <span>{isKo ? '클릭' : 'Clk'} <b style={{ color: '#4ade80' }}>{clk.toLocaleString()}</b></span>
                       <span>CTR <b style={{ color: '#facc15' }}>{ctr}%</b></span>
@@ -519,7 +533,7 @@ export default function AdStudioModal({
               </button>
             </div>
             <div style={{ fontSize: 11, color: '#94a3b8' }}>
-              * Demo key: <code>bloxpk-admin</code> · Webhook: <code>POST /api/webhooks/lemonsqueezy</code>
+              * Universal MoR Webhook: <code>POST /api/webhooks/payment</code> (Polar.sh / Creem.io / Paddle auto-detected)
             </div>
 
             {adminError && (
@@ -584,7 +598,7 @@ export default function AdStudioModal({
                             color: '#09090b',
                           }}
                         >
-                          {sub.paymentStatus}
+                          {sub.paymentProvider ? `${sub.paymentProvider}:` : ''}{sub.paymentStatus}
                         </span>
                         <span>{sub.brandName}</span>
                         <span style={{ fontSize: 11, color: '#94a3b8' }}>({sub.slotLabel})</span>
