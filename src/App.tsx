@@ -72,6 +72,11 @@ function getInitialNickname(): string {
 }
 
 function getInitialCountry(): string {
+  if (typeof window !== 'undefined') {
+    const lp = new URLSearchParams(window.location.search).get('lang')?.toLowerCase();
+    if (lp === 'vi') return 'VN';
+    if (lp === 'ko') return 'KR';
+  }
   try {
     const saved = localStorage.getItem('bloxpk_country');
     if (saved && COUNTRY_OPTIONS.some((c) => c.code === saved)) return saved;
@@ -465,7 +470,7 @@ export default function App() {
 
   const toggleLang = () => {
     soundEngine.playClick();
-    const next: Lang = lang === 'en' ? 'ko' : 'en';
+    const next: Lang = lang === 'en' ? 'vi' : lang === 'vi' ? 'ko' : 'en';
     setLang(next);
     try {
       localStorage.setItem('bloxpk_lang', next);
@@ -478,7 +483,13 @@ export default function App() {
     soundEngine.playClick();
     setRoomError(null);
     setHostedRoomCode(null);
-    setMatchStatusText(lang === 'ko' ? '실시간 PvP 매칭 큐 입장 중...' : 'Joining global PvP queue...');
+    setMatchStatusText(
+      lang === 'ko'
+        ? '실시간 PvP 매칭 큐 입장 중...'
+        : lang === 'vi'
+          ? 'Đang tìm đối thủ PvP trực tuyến...'
+          : 'Joining global PvP queue...',
+    );
     setPhase('matching');
     clientRef.current?.quickMatch(playerName, playerMotto, playerCountry);
   };
@@ -486,7 +497,13 @@ export default function App() {
   const handleCreateRoom = () => {
     soundEngine.playClick();
     setRoomError(null);
-    setMatchStatusText(lang === 'ko' ? '친구 초대 방 생성 중...' : 'Creating friend room...');
+    setMatchStatusText(
+      lang === 'ko'
+        ? '친구 초대 방 생성 중...'
+        : lang === 'vi'
+          ? 'Đang tạo phòng solo bạn bè...'
+          : 'Creating friend room...',
+    );
     setPhase('matching');
     clientRef.current?.createRoom(playerName, playerMotto, playerCountry);
   };
@@ -496,7 +513,13 @@ export default function App() {
     if (!code) return;
     soundEngine.playClick();
     setRoomError(null);
-    setMatchStatusText(lang === 'ko' ? `방 [${code}] 입장 중...` : `Joining room [${code}]...`);
+    setMatchStatusText(
+      lang === 'ko'
+        ? `방 [${code}] 입장 중...`
+        : lang === 'vi'
+          ? `Đang vào phòng [${code}]...`
+          : `Joining room [${code}]...`,
+    );
     setPhase('matching');
     clientRef.current?.joinRoom(code, playerName, playerMotto, playerCountry);
   };
@@ -723,7 +746,7 @@ export default function App() {
             data-testid="lang-toggle-btn"
           >
             <Globe size={15} />
-            {lang === 'en' ? 'EN' : 'KO'}
+            {lang === 'en' ? 'EN' : lang === 'vi' ? 'VI' : 'KO'}
           </button>
           <button
             className="blox-btn"
@@ -1256,9 +1279,9 @@ export default function App() {
             <h2 style={{ margin: 0, fontSize: 28, fontWeight: 900, color: winner === 'you' ? '#4ade80' : '#fb7185' }}>
               {winner === 'you'
                 ? matchEndReason === 'opponent_left'
-                  ? '상대 기권 · 부전승!'
-                  : '승부차기 승리!'
-                : '아쉬운 패배!'}
+                  ? t.winForfeit
+                  : t.winTitle
+                : t.loseTitle}
             </h2>
             <div style={{ fontSize: 32, fontWeight: 900, margin: '10px 0' }}>
               {finalScores.you} : {finalScores.opp}
@@ -1270,7 +1293,13 @@ export default function App() {
                   ({lastEloDelta >= 0 ? `+${lastEloDelta}` : lastEloDelta})
                 </span>
               </span>
-              <span>{lang === 'ko' ? `연승: ${playerStreak}연승` : `Streak: ${playerStreak}🔥`}</span>
+              <span>
+                {lang === 'ko'
+                  ? `연승: ${playerStreak}연승`
+                  : lang === 'vi'
+                    ? `Chuỗi thắng: ${playerStreak}🔥`
+                    : `Streak: ${playerStreak}🔥`}
+              </span>
             </div>
 
             {/* Wordle-Style Viral Share Result Card */}
@@ -1293,26 +1322,37 @@ export default function App() {
               {shareResultText}
             </div>
 
-            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
               <button
                 className="blox-btn"
-                style={{ flex: 1, padding: '10px 12px', fontSize: 13, background: '#0284c7', color: '#ffffff' }}
+                style={{ flex: 1, padding: '10px 10px', fontSize: 12, background: '#0284c7', color: '#ffffff' }}
                 onClick={handleCopyShareResult}
                 data-testid="copy-share-btn"
               >
                 {copiedShare ? <Check size={15} /> : <Share2 size={15} />}
                 {copiedShare
-                  ? (lang === 'ko' ? '결과 카드 복사됨!' : 'Copied Result Card!')
-                  : (lang === 'ko' ? '결과 카드 복사 (SNS/디스코드)' : 'Copy Result Card')}
+                  ? (lang === 'ko' ? '복사됨!' : lang === 'vi' ? 'Đã sao chép!' : 'Copied!')
+                  : (lang === 'ko' ? '결과 카드 복사' : lang === 'vi' ? 'Sao chép kết quả' : 'Copy Card')}
               </button>
+              <a
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+                  lang === 'vi' ? 'https://blox-pk-pvp.onrender.com/?lang=vi' : 'https://blox-pk-pvp.onrender.com/',
+                )}&quote=${encodeURIComponent(shareResultText)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="blox-btn"
+                style={{ padding: '10px 12px', fontSize: 12, background: '#1877f2', color: '#ffffff', textDecoration: 'none' }}
+              >
+                FB
+              </a>
               <a
                 href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareResultText)}`}
                 target="_blank"
                 rel="noreferrer"
                 className="blox-btn"
-                style={{ padding: '10px 14px', fontSize: 13, background: '#0f172a', color: '#f8fafc', border: '1.5px solid rgba(148,163,184,0.35)', textDecoration: 'none' }}
+                style={{ padding: '10px 12px', fontSize: 12, background: '#0f172a', color: '#f8fafc', border: '1.5px solid rgba(148,163,184,0.35)', textDecoration: 'none' }}
               >
-                𝕏 Share
+                𝕏
               </a>
             </div>
 
@@ -1350,7 +1390,7 @@ export default function App() {
                 onClick={handleQuickMatch}
               >
                 <RotateCcw size={16} />
-                바로 재도전
+                {t.rematch}
               </button>
               <button
                 className="blox-btn"
@@ -1358,7 +1398,7 @@ export default function App() {
                 onClick={() => setPhase('lobby')}
               >
                 <Users size={16} />
-                로비/랭킹
+                {t.backLobby}
               </button>
             </div>
           </div>
