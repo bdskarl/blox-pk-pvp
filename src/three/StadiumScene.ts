@@ -110,9 +110,10 @@ export class StadiumScene {
   private targetZones: Record<Direction, THREE.Mesh>;
 
   // Camera state
-  private camTargetPos = new THREE.Vector3(0, 3.2, 6.9);
-  private camTargetLook = new THREE.Vector3(0, 1.5, -11);
-  private camCurrentLook = new THREE.Vector3(0, 1.5, -11);
+  private camTargetPos = new THREE.Vector3(0.65, 3.65, 8.2);
+  private camTargetLook = new THREE.Vector3(0, 2.55, -13.5);
+  private camCurrentLook = new THREE.Vector3(0, 2.55, -13.5);
+  private camTargetFov = 52;
   private currentViewRole: TurnRole = 'kicker';
 
   // Kick playback state
@@ -402,14 +403,18 @@ export class StadiumScene {
       // Wide dramatic angle showing kicker, ball, goal, and ALL 3 tiers (13 LED ad boards) behind the goal!
       this.camTargetPos.set(0.65, 3.65, 8.2);
       this.camTargetLook.set(0, 2.55, -13.5);
+      this.camTargetFov = 54;
     } else {
-      // Keeper POV: inside the goal underneath the crossbar (2.6m) looking cleanly at kicker & penalty spot!
-      this.camTargetPos.set(0.55, 1.95, -12.1);
-      this.camTargetLook.set(0, 1.1, 1.8);
+      // Wide completely-unobstructed Keeper POV: above goal line (z=-10.85, y=3.25), zero crossbar/net/head blocking!
+      this.camTargetPos.set(0, 3.25, -10.85);
+      this.camTargetLook.set(0, 0.95, 1.2);
+      this.camTargetFov = 68;
     }
     if (snap) {
       this.camera.position.copy(this.camTargetPos);
       this.camCurrentLook.copy(this.camTargetLook);
+      this.camera.fov = this.camTargetFov;
+      this.camera.updateProjectionMatrix();
       this.camera.lookAt(this.camCurrentLook);
     }
   }
@@ -525,8 +530,8 @@ export class StadiumScene {
         this.camTargetPos.set(0, 2.75, 4.4);
         this.camTargetLook.set(this.ball.position.x * 0.45, 1.45, -11.5);
       } else {
-        this.camTargetPos.set(0.35, 1.85, -12.35);
-        this.camTargetLook.set(this.ball.position.x * 0.35, 1.15, Math.min(0.5, this.ball.position.z));
+        this.camTargetPos.set(0, 3.1, -10.85);
+        this.camTargetLook.set(this.ball.position.x * 0.45, 0.95, Math.min(1.2, this.ball.position.z));
       }
     }
 
@@ -551,10 +556,14 @@ export class StadiumScene {
       this.rimLight.intensity = 0.7;
     }
 
-    // Smooth cinematic camera lerp
+    // Smooth cinematic camera position & FOV lerp
     const lerpSpeed = Math.min(1, dt * 4.5);
     this.camera.position.lerp(this.camTargetPos, lerpSpeed);
     this.camCurrentLook.lerp(this.camTargetLook, lerpSpeed);
+    if (Math.abs(this.camera.fov - this.camTargetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.camTargetFov, lerpSpeed);
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.lookAt(this.camCurrentLook);
 
     this.renderer.render(this.scene, this.camera);
