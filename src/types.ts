@@ -75,6 +75,7 @@ export interface AdSubmission {
 export interface LeaderboardEntry {
   rank: number;
   name: string;
+  country?: string;
   elo: number;
   streak: number;
   wins: number;
@@ -82,6 +83,36 @@ export interface LeaderboardEntry {
   motto: string;
   jerseyColor: string;
   isPlayer?: boolean;
+}
+
+export interface CountryOption {
+  code: string;
+  flag: string;
+  label: string;
+}
+
+export const COUNTRY_OPTIONS: CountryOption[] = [
+  { code: 'KR', flag: '🇰🇷', label: 'Korea' },
+  { code: 'US', flag: '🇺🇸', label: 'USA' },
+  { code: 'BR', flag: '🇧🇷', label: 'Brazil' },
+  { code: 'GB', flag: '🇬🇧', label: 'UK' },
+  { code: 'JP', flag: '🇯🇵', label: 'Japan' },
+  { code: 'DE', flag: '🇩🇪', label: 'Germany' },
+  { code: 'FR', flag: '🇫🇷', label: 'France' },
+  { code: 'ES', flag: '🇪🇸', label: 'Spain' },
+  { code: 'AR', flag: '🇦🇷', label: 'Argentina' },
+  { code: 'PT', flag: '🇵🇹', label: 'Portugal' },
+  { code: 'IT', flag: '🇮🇹', label: 'Italy' },
+  { code: 'MX', flag: '🇲🇽', label: 'Mexico' },
+  { code: 'VN', flag: '🇻🇳', label: 'Vietnam' },
+  { code: 'TH', flag: '🇹🇭', label: 'Thailand' },
+  { code: 'ID', flag: '🇮🇩', label: 'Indonesia' },
+  { code: 'CA', flag: '🇨🇦', label: 'Canada' },
+];
+
+export function getFlagEmoji(code?: string): string {
+  const found = COUNTRY_OPTIONS.find((c) => c.code === code);
+  return found ? found.flag : '🌍';
 }
 
 export interface MindGameTaunt {
@@ -136,9 +167,9 @@ export const DEFAULT_AD_BOARDS: AdBoardSlot[] = [
 ];
 
 export const INITIAL_LEADERBOARD: LeaderboardEntry[] = [
-  { rank: 1, name: 'KICK_GOD_KR', elo: 1840, streak: 12, wins: 48, losses: 9, motto: '가운데만 10번 찬다', jerseyColor: '#eab308' },
-  { rank: 2, name: 'YASHIN_BLOX', elo: 1765, streak: 7, wins: 39, losses: 11, motto: '오른쪽은 절대 안 뚫림', jerseyColor: '#ef4444' },
-  { rank: 3, name: 'MIND_READER', elo: 1690, streak: 5, wins: 31, losses: 12, motto: '니 패턴 다 보인다', jerseyColor: '#8b5cf6' },
-  { rank: 4, name: 'SONNY_777', elo: 1610, streak: 4, wins: 27, losses: 14, motto: '감아차기 장인', jerseyColor: '#0ea5e9' },
-  { rank: 5, name: 'PANENKA_BOY', elo: 1520, streak: 2, wins: 22, losses: 15, motto: '심장 쫄깃한 맛', jerseyColor: '#10b981' },
+  { rank: 1, name: 'KICK_GOD_KR', country: 'KR', elo: 1840, streak: 12, wins: 48, losses: 9, motto: '가운데만 10번 찬다', jerseyColor: '#eab308' },
+  { rank: 2, name: 'YASHIN_BLOX', country: 'DE', elo: 1765, streak: 7, wins: 39, losses: 11, motto: 'Right side is a wall', jerseyColor: '#ef4444' },
+  { rank: 3, name: 'MIND_READER', country: 'US', elo: 1690, streak: 5, wins: 31, losses: 12, motto: 'I read every move', jerseyColor: '#8b5cf6' },
+  { rank: 4, name: 'SONNY_777', country: 'GB', elo: 1610, streak: 4, wins: 27, losses: 14, motto: 'Top bins only', jerseyColor: '#0ea5e9' },
+  { rank: 5, name: 'PANENKA_BOY', country: 'BR', elo: 1520, streak: 2, wins: 22, losses: 15, motto: 'Joga Bonito!', jerseyColor: '#10b981' },
 ];
