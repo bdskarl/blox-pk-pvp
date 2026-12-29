@@ -1,0 +1,29 @@
+{
+  "name": "penalty-pvp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173 --host 0.0.0.0",
+    "server": "node server/index.mjs",
+    "start": "node server/index.mjs",
+    "build": "tsc && vite build",
+    "preview": "vite preview --port 4173 --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@types/ws": "^8.18.2",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.172.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.172.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}

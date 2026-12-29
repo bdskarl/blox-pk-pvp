@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: blox-pk-pvp
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: LEMON_CHECKOUT_URL
+        sync: false
+      - key: LEMON_WEBHOOK_SECRET
+        sync: false
+      - key: DISCORD_WEBHOOK_URL
+        sync: false

@@ -1,0 +1,885 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { URL } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { RankingStore } from './store.mjs';
+import { AdStore, SLOT_PRICING, notifyDiscord, verifyLemonSqueezySignature } from './adStore.mjs';
+import { createServerBot, getBotTaunt, pickBotWorldMove } from './botEngine.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DIST_DIR = path.resolve(__dirname, '../dist');
+
+const PORT = Number(process.env.PORT || 3001);
+const HOST = process.env.HOST || '0.0.0.0';
+const ADMIN_KEY = process.env.ADMIN_KEY || 'bloxpk-admin';
+const LEMON_WEBHOOK_SECRET = process.env.LEMON_WEBHOOK_SECRET || '';
+const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || '';
+const TURN_SECONDS = 10;
+const BASE_ROUNDS = 5;
+const BOT_FALLBACK_MS = 3500;
+const DIRS = ['left', 'center', 'right'];
+
+const store = new RankingStore();
+const adStore = new AdStore();
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+// Connected clients map: ws -> ClientSession
+const clients = new Map();
+// Quick-match waiting queue: Array<{ ws, timer }>
+const matchQueue = [];
+// Private invite rooms: code -> { code, hostWs, createdAt }
+const inviteRooms = new Map();
+// Active matches: matchId -> MatchState
+const activeMatches = new Map();
+
+function send(ws, type, payload = {}) {
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type, ...payload }));
+}
+
+function broadcastServerState() {
+  const champion = store.getChampion();
+  const payload = {
+    onlineCount: clients.size,
+    activeMatches: activeMatches.size,
+    leaderboardAll: store.getLeaderboard('all', 12),
+    leaderboardDaily: store.getLeaderboard('daily', 12),
+    champion,
+    adBoards: adStore.getFullBoards(champion),
+    adSummary: adStore.getAnalyticsSummary(),
+  };
+  for (const ws of clients.keys()) {
+    send(ws, 'server_state', payload);
+  }
+}
+
+function readRawBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 1_000_000) {
+        reject(new Error('Payload too large'));
+      }
+    });
+    req.on('end', () => resolve(raw));
+    req.on('error', reject);
+  });
+}
+
+async function readJsonBody(req) {
+  const raw = await readRawBody(req);
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error('Invalid JSON body');
+  }
+}
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return inviteRooms.has(code) ? generateRoomCode() : code;
+}
+
+function removeFromQueue(ws) {
+  const idx = matchQueue.findIndex((q) => q.ws === ws);
+  if (idx !== -1) {
+    clearTimeout(matchQueue[idx].timer);
+    matchQueue.splice(idx, 1);
+  }
+}
+
+function removeHostedRooms(ws) {
+  for (const [code, room] of inviteRooms.entries()) {
+    if (room.hostWs === ws) {
+      inviteRooms.delete(code);
+    }
+  }
+}
+
+function checkEarlyWinner(p0Shots, p1Shots) {
+  const g0 = p0Shots.filter((x) => x === 'goal').length;
+  const g1 = p1Shots.filter((x) => x === 'goal').length;
+  const t0 = p0Shots.length;
+  const t1 = p1Shots.length;
+
+  if (t0 <= BASE_ROUNDS && t1 <= BASE_ROUNDS) {
+    const r0 = BASE_ROUNDS - t0;
+    const r1 = BASE_ROUNDS - t1;
+    if (g0 > g1 + r1) return 0;
+    if (g1 > g0 + r0) return 1;
+    if (t0 === BASE_ROUNDS && t1 === BASE_ROUNDS && g0 !== g1) {
+      return g0 > g1 ? 0 : 1;
+    }
+    return null;
+  }
+  if (t0 === t1 && g0 !== g1) {
+    return g0 > g1 ? 0 : 1;
+  }
+  return null;
+}
+
+function createParticipant(session, isBot = false, botData = null) {
+  if (isBot && botData) {
+    return {
+      ws: null,
+      isBot: true,
+      botData,
+      name: botData.name,
+      elo: botData.elo,
+      streak: botData.streak,
+      motto: botData.motto,
+      jerseyColor: botData.jerseyColor,
+      shots: [],
+      pick: null,
+      locked: false,
+    };
+  }
+  const profile = store.getOrCreatePlayer(session.name, session.motto);
+  return {
+    ws: session.ws,
+    isBot: false,
+    botData: null,
+    name: profile.name,
+    elo: profile.elo,
+    streak: profile.streak,
+    motto: profile.motto,
+    jerseyColor: profile.jerseyColor,
+    shots: [],
+    pick: null,
+    locked: false,
+  };
+}
+
+function getParticipantHistories(p) {
+  if (p.isBot) {
+    return { kickHistory: [...p.botData.kickHistory], keepHistory: [...p.botData.keepHistory] };
+  }
+  const prof = store.getOrCreatePlayer(p.name);
+  return { kickHistory: [...prof.kickHistory], keepHistory: [...prof.keepHistory] };
+}
+
+function startMatch(sessionA, sessionB, isBotMatch = false, roomCode = null) {
+  const matchId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const p0 = createParticipant(sessionA, false);
+  const p1 = isBotMatch
+    ? createParticipant(null, true, createServerBot())
+    : createParticipant(sessionB, false);
+
+  const match = {
+    id: matchId,
+    isBotMatch,
+    roomCode,
+    players: [p0, p1],
+    turnIndex: 0,
+    timeLeft: TURN_SECONDS,
+    phase: 'choosing',
+    tickInterval: null,
+    botTimers: [],
+    resolveTimeout: null,
+    nextTurnTimeout: null,
+  };
+
+  activeMatches.set(matchId, match);
+  sessionA.matchId = matchId;
+  sessionA.seat = 0;
+  if (sessionB) {
+    sessionB.matchId = matchId;
+    sessionB.seat = 1;
+  }
+
+  // Record real stadium ad-board impressions for every human viewer entering a match
+  adStore.recordImpressions(isBotMatch ? 1 : 2);
+
+  const h0 = getParticipantHistories(p0);
+  const h1 = getParticipantHistories(p1);
+
+  [0, 1].forEach((seat) => {
+    const self = match.players[seat];
+    const opp = match.players[1 - seat];
+    if (!self.ws) return;
+    const selfHist = seat === 0 ? h0 : h1;
+    const oppHist = seat === 0 ? h1 : h0;
+    send(self.ws, 'match_start', {
+      matchId,
+      isBot: isBotMatch,
+      roomCode,
+      yourSeat: seat,
+      yourRole: seat === 0 ? 'kicker' : 'keeper',
+      turnIndex: 0,
+      roundNumber: 1,
+      timeLeft: TURN_SECONDS,
+      yourProfile: {
+        name: self.name,
+        elo: self.elo,
+        streak: self.streak,
+        jerseyColor: self.jerseyColor,
+        kickHistory: selfHist.kickHistory,
+        keepHistory: selfHist.keepHistory,
+      },
+      opponent: {
+        name: opp.name,
+        elo: opp.elo,
+        streak: opp.streak,
+        motto: opp.motto,
+        jerseyColor: opp.jerseyColor,
+        isBot: opp.isBot,
+        kickHistory: oppHist.kickHistory,
+        keepHistory: oppHist.keepHistory,
+      },
+    });
+  });
+
+  beginTurn(match, true);
+  broadcastServerState();
+}
+
+function clearMatchTimers(match) {
+  if (match.tickInterval) clearInterval(match.tickInterval);
+  if (match.resolveTimeout) clearTimeout(match.resolveTimeout);
+  if (match.nextTurnTimeout) clearTimeout(match.nextTurnTimeout);
+  for (const t of match.botTimers) clearTimeout(t);
+  match.tickInterval = null;
+  match.resolveTimeout = null;
+  match.nextTurnTimeout = null;
+  match.botTimers = [];
+}
+
+function beginTurn(match, isFirstTurn = false) {
+  clearMatchTimers(match);
+  match.phase = 'choosing';
+  match.timeLeft = TURN_SECONDS;
+  match.players[0].pick = null;
+  match.players[0].locked = false;
+  match.players[1].pick = null;
+  match.players[1].locked = false;
+
+  const kickerSeat = match.turnIndex % 2;
+  const roundNumber = Math.floor(match.turnIndex / 2) + 1;
+
+  if (!isFirstTurn) {
+    // Count another verified exposure on each kicker turn (when goal + LED boards are center-screen!)
+    adStore.recordImpressions(1);
+    const h0 = getParticipantHistories(match.players[0]);
+    const h1 = getParticipantHistories(match.players[1]);
+    [0, 1].forEach((seat) => {
+      const self = match.players[seat];
+      if (!self.ws) return;
+      const selfHist = seat === 0 ? h0 : h1;
+      const oppHist = seat === 0 ? h1 : h0;
+      send(self.ws, 'turn_start', {
+        turnIndex: match.turnIndex,
+        roundNumber,
+        yourRole: seat === kickerSeat ? 'kicker' : 'keeper',
+        timeLeft: TURN_SECONDS,
+        yourKickHistory: selfHist.kickHistory,
+        yourKeepHistory: selfHist.keepHistory,
+        opponentKickHistory: oppHist.kickHistory,
+        opponentKeepHistory: oppHist.keepHistory,
+      });
+    });
+  }
+
+  if (match.isBotMatch) {
+    const bot = match.players[1];
+    const human = match.players[0];
+    const botRole = kickerSeat === 1 ? 'kicker' : 'keeper';
+
+    const tauntT = setTimeout(() => {
+      if (match.phase !== 'choosing') return;
+      send(human.ws, 'opponent_taunt', { text: getBotTaunt(botRole) });
+    }, 1800 + Math.random() * 2500);
+    match.botTimers.push(tauntT);
+
+    const lockT = setTimeout(() => {
+      if (match.phase !== 'choosing' || bot.locked) return;
+      const humanHist = getParticipantHistories(human);
+      const oppHistForBot = botRole === 'keeper' ? humanHist.kickHistory : humanHist.keepHistory;
+      bot.pick = pickBotWorldMove(bot.botData, botRole, oppHistForBot);
+      bot.locked = true;
+      send(human.ws, 'opponent_locked', {});
+      checkBothLocked(match);
+    }, 2800 + Math.random() * 3200);
+    match.botTimers.push(lockT);
+  }
+
+  match.tickInterval = setInterval(() => {
+    if (match.phase !== 'choosing') return;
+    match.timeLeft -= 1;
+    [0, 1].forEach((seat) => {
+      send(match.players[seat].ws, 'timer_tick', { timeLeft: Math.max(0, match.timeLeft) });
+    });
+    if (match.timeLeft <= 0) {
+      resolveTurn(match);
+    }
+  }, 1000);
+}
+
+function checkBothLocked(match) {
+  if (match.phase !== 'choosing') return;
+  const p0 = match.players[0];
+  const p1 = match.players[1];
+
+  if (match.isBotMatch && p0.locked && !p1.locked) {
+    const bot = p1;
+    const kickerSeat = match.turnIndex % 2;
+    const botRole = kickerSeat === 1 ? 'kicker' : 'keeper';
+    const rushT = setTimeout(() => {
+      if (match.phase !== 'choosing' || bot.locked) return;
+      const humanHist = getParticipantHistories(p0);
+      const oppHistForBot = botRole === 'keeper' ? humanHist.kickHistory : humanHist.keepHistory;
+      bot.pick = pickBotWorldMove(bot.botData, botRole, oppHistForBot);
+      bot.locked = true;
+      send(p0.ws, 'opponent_locked', {});
+      checkBothLocked(match);
+    }, 650);
+    match.botTimers.push(rushT);
+    return;
+  }
+
+  if (p0.locked && p1.locked) {
+    clearMatchTimers(match);
+    match.resolveTimeout = setTimeout(() => {
+      if (match.phase === 'choosing') resolveTurn(match);
+    }, 420);
+  }
+}
+
+function resolveTurn(match) {
+  if (match.phase !== 'choosing') return;
+  clearMatchTimers(match);
+  match.phase = 'animating';
+
+  const kickerSeat = match.turnIndex % 2;
+  const keeperSeat = 1 - kickerSeat;
+  const kicker = match.players[kickerSeat];
+  const keeper = match.players[keeperSeat];
+
+  if (!kicker.pick) {
+    if (kicker.isBot) {
+      const h = getParticipantHistories(keeper);
+      kicker.pick = pickBotWorldMove(kicker.botData, 'kicker', h.keepHistory);
+    } else {
+      kicker.pick = DIRS[Math.floor(Math.random() * DIRS.length)];
+    }
+  }
+  if (!keeper.pick) {
+    if (keeper.isBot) {
+      const h = getParticipantHistories(kicker);
+      keeper.pick = pickBotWorldMove(keeper.botData, 'keeper', h.kickHistory);
+    } else {
+      keeper.pick = DIRS[Math.floor(Math.random() * DIRS.length)];
+    }
+  }
+
+  const kickerWorldDir = kicker.pick;
+  const keeperWorldDir = keeper.pick;
+  const outcome = kickerWorldDir === keeperWorldDir ? 'saved' : 'goal';
+
+  if (kicker.isBot) kicker.botData.kickHistory.push(kickerWorldDir);
+  else store.recordMove(kicker.name, 'kicker', kickerWorldDir);
+
+  if (keeper.isBot) keeper.botData.keepHistory.push(keeperWorldDir);
+  else store.recordMove(keeper.name, 'keeper', keeperWorldDir);
+
+  kicker.shots.push(outcome);
+
+  const winnerSeat = checkEarlyWinner(match.players[0].shots, match.players[1].shots);
+  const roundNumber = Math.floor(match.turnIndex / 2) + 1;
+
+  [0, 1].forEach((seat) => {
+    const self = match.players[seat];
+    const opp = match.players[1 - seat];
+    send(self.ws, 'turn_result', {
+      turnIndex: match.turnIndex,
+      roundNumber,
+      kickerWorldDir,
+      keeperWorldDir,
+      outcome,
+      yourRole: seat === kickerSeat ? 'kicker' : 'keeper',
+      yourShots: self.shots,
+      opponentShots: opp.shots,
+      nextAction: winnerSeat !== null ? 'match_over' : 'next_turn',
+    });
+  });
+
+  match.nextTurnTimeout = setTimeout(() => {
+    if (!activeMatches.has(match.id)) return;
+    if (winnerSeat !== null) {
+      endMatch(match, winnerSeat, 'normal');
+    } else {
+      match.turnIndex += 1;
+      beginTurn(match, false);
+    }
+  }, 3250);
+}
+
+function endMatch(match, winnerSeat, reason = 'normal') {
+  clearMatchTimers(match);
+  activeMatches.delete(match.id);
+
+  const loserSeat = 1 - winnerSeat;
+  const winner = match.players[winnerSeat];
+  const loser = match.players[loserSeat];
+
+  const botElo = winner.isBot ? winner.elo : loser.isBot ? loser.elo : 1520;
+  const eloRes = store.recordMatchOutcome(
+    winner.name,
+    loser.name,
+    winner.isBot,
+    loser.isBot,
+    botElo,
+  );
+
+  const scores = [
+    match.players[0].shots.filter((x) => x === 'goal').length,
+    match.players[1].shots.filter((x) => x === 'goal').length,
+  ];
+
+  [0, 1].forEach((seat) => {
+    const self = match.players[seat];
+    if (!self.ws) return;
+    const sess = clients.get(self.ws);
+    if (sess) {
+      sess.matchId = null;
+      sess.seat = null;
+    }
+    const won = seat === winnerSeat;
+    const updatedProf = won ? eloRes.winnerProfile : eloRes.loserProfile;
+    send(self.ws, 'match_over', {
+      winner: won ? 'you' : 'opponent',
+      yourScore: scores[seat],
+      opponentScore: scores[1 - seat],
+      eloDelta: won ? eloRes.winDelta : eloRes.loseDelta,
+      newElo: updatedProf ? updatedProf.elo : self.elo,
+      newStreak: updatedProf ? updatedProf.streak : 0,
+      newWins: updatedProf ? updatedProf.wins : 0,
+      newLosses: updatedProf ? updatedProf.losses : 0,
+      reason,
+    });
+  });
+
+  broadcastServerState();
+}
+
+function handlePlayerLeaveMatch(ws) {
+  const sess = clients.get(ws);
+  if (!sess || !sess.matchId) return;
+  const match = activeMatches.get(sess.matchId);
+  sess.matchId = null;
+  if (!match) return;
+  const leaverSeat = sess.seat;
+  sess.seat = null;
+  const otherSeat = 1 - leaverSeat;
+  endMatch(match, otherSeat, 'opponent_left');
+}
+
+function serveStatic(req, res, pathname) {
+  if (!fs.existsSync(DIST_DIR)) {
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({ error: 'Frontend build (dist/) not found. Run npm run build.' }));
+    return;
+  }
+
+  let safePath = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');
+  let filePath = path.join(DIST_DIR, safePath);
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    filePath = path.join(DIST_DIR, 'index.html');
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
+  fs.createReadStream(filePath).pipe(res);
+}
+
+// Unified HTTP Server: REST API + Production Static SPA Hosting
+const server = http.createServer(async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Key');
+
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
+  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+  if (url.pathname.startsWith('/api/')) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    try {
+      if (url.pathname === '/api/health' && req.method === 'GET') {
+        res.end(JSON.stringify({
+          ok: true,
+          onlineCount: clients.size,
+          activeMatches: activeMatches.size,
+          queued: matchQueue.length,
+          adSummary: adStore.getAnalyticsSummary(),
+        }));
+        return;
+      }
+
+      if (url.pathname === '/api/leaderboard' && req.method === 'GET') {
+        const tab = url.searchParams.get('tab') === 'daily' ? 'daily' : 'all';
+        res.end(JSON.stringify({
+          tab,
+          leaderboard: store.getLeaderboard(tab, 20),
+          champion: store.getChampion(),
+        }));
+        return;
+      }
+
+      if (url.pathname === '/api/profile' && req.method === 'GET') {
+        const name = url.searchParams.get('name');
+        if (!name) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: 'name required' }));
+          return;
+        }
+        res.end(JSON.stringify({ profile: store.getOrCreatePlayer(name) }));
+        return;
+      }
+
+      // === AD MONETIZATION & ANALYTICS ENDPOINTS ===
+      if (url.pathname === '/api/ads' && req.method === 'GET') {
+        const champion = store.getChampion();
+        res.end(JSON.stringify({
+          boards: adStore.getFullBoards(champion),
+          pricing: SLOT_PRICING,
+          summary: adStore.getAnalyticsSummary(),
+        }));
+        return;
+      }
+
+      if (url.pathname === '/api/ads/submit' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const submission = adStore.submitAdRequest(body);
+        broadcastServerState();
+        notifyDiscord(
+          DISCORD_WEBHOOK_URL,
+          `📢 **New LED Ad Booking** (${submission.slotLabel})\nBrand: **${submission.brandName}** — "${submission.tagline}"\nPrice: **$${submission.totalPriceUsd}** (${submission.days}d) · Payment: \`${submission.paymentStatus}\`\nID: \`${submission.id}\``,
+        );
+        res.statusCode = 201;
+        res.end(JSON.stringify({ ok: true, submission }));
+        return;
+      }
+
+      if (url.pathname === '/api/ads/report' && req.method === 'GET') {
+        const id = url.searchParams.get('id');
+        if (!id) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: 'id required' }));
+          return;
+        }
+        const report = adStore.getSubmissionReport(id);
+        if (!report) {
+          res.statusCode = 404;
+          res.end(JSON.stringify({ error: 'Report not found' }));
+          return;
+        }
+        res.end(JSON.stringify(report));
+        return;
+      }
+
+      // === GLOBAL PAYMENT WEBHOOK (Lemon Squeezy MoR — Cards / Apple Pay / PayPal) ===
+      if (url.pathname === '/api/webhooks/lemonsqueezy' && req.method === 'POST') {
+        const rawBody = await readRawBody(req);
+        const sig = String(req.headers['x-signature'] || '');
+        if (!verifyLemonSqueezySignature(rawBody, sig, LEMON_WEBHOOK_SECRET)) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ error: 'Invalid webhook signature' }));
+          return;
+        }
+        const event = JSON.parse(rawBody || '{}');
+        const eventName = event?.meta?.event_name;
+        const subId = event?.meta?.custom_data?.submission_id;
+        const orderId = event?.data?.id || '';
+        if (eventName === 'order_created' && subId) {
+          const paidSub = adStore.markSubmissionPaid(subId, orderId);
+          if (paidSub) {
+            broadcastServerState();
+            notifyDiscord(
+              DISCORD_WEBHOOK_URL,
+              `💰 **PAID via Lemon Squeezy!**\nBrand: **${paidSub.brandName}** ($${paidSub.totalPriceUsd} / ${paidSub.days}d)\nOrder: \`${orderId}\` · Ready for 1-click Admin Approval!`,
+            );
+          }
+        }
+        res.end(JSON.stringify({ received: true }));
+        return;
+      }
+
+      if (url.pathname === '/api/ads/click' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const updated = adStore.recordClick(body.slotId);
+        broadcastServerState();
+        res.end(JSON.stringify({ ok: Boolean(updated), slot: updated, summary: adStore.getAnalyticsSummary() }));
+        return;
+      }
+
+      // === ADMIN MODERATION ENDPOINTS ===
+      if (url.pathname === '/api/admin/ads' && req.method === 'GET') {
+        const key = req.headers['x-admin-key'] || url.searchParams.get('adminKey');
+        if (key !== ADMIN_KEY) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ error: '관리자 키가 올바르지 않습니다.' }));
+          return;
+        }
+        res.end(JSON.stringify({
+          slots: adStore.slots,
+          submissions: adStore.submissions,
+          summary: adStore.getAnalyticsSummary(),
+        }));
+        return;
+      }
+
+      if (url.pathname === '/api/admin/ads/review' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const key = req.headers['x-admin-key'] || body.adminKey;
+        if (key !== ADMIN_KEY) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ error: '관리자 키가 올바르지 않습니다.' }));
+          return;
+        }
+        const submission = adStore.reviewSubmission(body.submissionId, body.action);
+        // Immediately push new 3D LED ad boards to every connected stadium!
+        broadcastServerState();
+        res.end(JSON.stringify({
+          ok: true,
+          submission,
+          boards: adStore.getFullBoards(store.getChampion()),
+          summary: adStore.getAnalyticsSummary(),
+        }));
+        return;
+      }
+
+      if (url.pathname === '/api/admin/ads/slot' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const key = req.headers['x-admin-key'] || body.adminKey;
+        if (key !== ADMIN_KEY) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ error: '관리자 키가 올바르지 않습니다.' }));
+          return;
+        }
+        const slot = adStore.updateSlotDirect(body.slotId, body);
+        broadcastServerState();
+        res.end(JSON.stringify({ ok: true, slot, boards: adStore.getFullBoards(store.getChampion()) }));
+        return;
+      }
+
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: 'API endpoint not found' }));
+    } catch (err) {
+      res.statusCode = 400;
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Bad Request' }));
+    }
+    return;
+  }
+
+  // Serve built SPA frontend in production (single-port deployment!)
+  serveStatic(req, res, url.pathname);
+});
+
+// WebSocket Server mounted on /ws
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+wss.on('connection', (ws) => {
+  const session = {
+    ws,
+    name: `STRIKER_${Math.floor(100 + Math.random() * 900)}`,
+    motto: '심리전은 내가 이긴다',
+    matchId: null,
+    seat: null,
+  };
+  clients.set(ws, session);
+  broadcastServerState();
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+
+    const type = msg.type;
+
+    if (type === 'hello') {
+      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
+      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+      const profile = store.getOrCreatePlayer(session.name, session.motto);
+      send(ws, 'profile_sync', { profile });
+      broadcastServerState();
+      return;
+    }
+
+    if (type === 'quick_match') {
+      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
+      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+      handlePlayerLeaveMatch(ws);
+      removeFromQueue(ws);
+      removeHostedRooms(ws);
+
+      if (matchQueue.length > 0) {
+        const waiting = matchQueue.shift();
+        clearTimeout(waiting.timer);
+        const oppSession = clients.get(waiting.ws);
+        if (oppSession && waiting.ws.readyState === 1 && waiting.ws !== ws) {
+          send(waiting.ws, 'match_status', { status: 'found', message: `실시간 PvP 매칭 완료! vs ${session.name}` });
+          send(ws, 'match_status', { status: 'found', message: `실시간 PvP 매칭 완료! vs ${oppSession.name}` });
+          setTimeout(() => startMatch(oppSession, session, false, null), 600);
+          return;
+        }
+      }
+
+      send(ws, 'match_status', {
+        status: 'searching',
+        message: '실시간 PvP 상대 탐색 중... (3.5초 내 미매칭 시 패턴 AI 자동 매칭)',
+      });
+      const timer = setTimeout(() => {
+        removeFromQueue(ws);
+        if (ws.readyState !== 1 || session.matchId) return;
+        send(ws, 'match_status', { status: 'bot_fallback', message: '스마트 패턴 상대 매칭 완료! 경기장 입장 중...' });
+        setTimeout(() => {
+          if (ws.readyState === 1 && !session.matchId) {
+            startMatch(session, null, true, null);
+          }
+        }, 500);
+      }, BOT_FALLBACK_MS);
+
+      matchQueue.push({ ws, timer });
+      return;
+    }
+
+    if (type === 'cancel_match') {
+      removeFromQueue(ws);
+      removeHostedRooms(ws);
+      send(ws, 'match_status', { status: 'cancelled', message: '매칭 취소됨' });
+      return;
+    }
+
+    if (type === 'create_room') {
+      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
+      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+      handlePlayerLeaveMatch(ws);
+      removeFromQueue(ws);
+      removeHostedRooms(ws);
+
+      const code = generateRoomCode();
+      inviteRooms.set(code, { code, hostWs: ws, createdAt: Date.now() });
+      send(ws, 'room_created', { code });
+      return;
+    }
+
+    if (type === 'join_room') {
+      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
+      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+      const code = String(msg.code || '').trim().toUpperCase();
+      const room = inviteRooms.get(code);
+      if (!room || room.hostWs.readyState !== 1) {
+        inviteRooms.delete(code);
+        send(ws, 'room_error', { message: `방 코드(${code})를 찾을 수 없거나 이미 종료되었습니다.` });
+        return;
+      }
+      if (room.hostWs === ws) {
+        send(ws, 'room_error', { message: '본인이 만든 방에는 다른 브라우저나 친구 링크로 접속하세요.' });
+        return;
+      }
+      inviteRooms.delete(code);
+      const hostSession = clients.get(room.hostWs);
+      if (!hostSession) {
+        send(ws, 'room_error', { message: '방장이 연결을 종료했습니다.' });
+        return;
+      }
+      send(room.hostWs, 'match_status', { status: 'found', message: `친구(${session.name}) 입장! 대전 시작!` });
+      send(ws, 'match_status', { status: 'found', message: `${hostSession.name}의 방 입장! 대전 시작!` });
+      setTimeout(() => startMatch(hostSession, session, false, code), 500);
+      return;
+    }
+
+    if (type === 'pick') {
+      if (!session.matchId) return;
+      const match = activeMatches.get(session.matchId);
+      if (!match || match.phase !== 'choosing') return;
+      const dir = msg.direction;
+      if (!DIRS.includes(dir)) return;
+
+      const player = match.players[session.seat];
+      if (player.locked) return;
+      player.pick = dir;
+      if (msg.lock) {
+        player.locked = true;
+        const opp = match.players[1 - session.seat];
+        send(opp.ws, 'opponent_locked', {});
+        checkBothLocked(match);
+      }
+      return;
+    }
+
+    if (type === 'taunt') {
+      if (!session.matchId) return;
+      const match = activeMatches.get(session.matchId);
+      if (!match || match.phase !== 'choosing') return;
+      const text = String(msg.text || '').trim().slice(0, 32);
+      if (!text) return;
+
+      const opp = match.players[1 - session.seat];
+      if (opp.ws) {
+        send(opp.ws, 'opponent_taunt', { text });
+      } else if (opp.isBot && Math.random() < 0.6) {
+        const kickerSeat = match.turnIndex % 2;
+        const botRole = kickerSeat === 1 ? 'kicker' : 'keeper';
+        const t = setTimeout(() => {
+          if (match.phase === 'choosing') {
+            send(ws, 'opponent_taunt', { text: getBotTaunt(botRole, text) });
+          }
+        }, 700);
+        match.botTimers.push(t);
+      }
+      return;
+    }
+
+    if (type === 'leave_match') {
+      handlePlayerLeaveMatch(ws);
+    }
+  });
+
+  ws.on('close', () => {
+    removeFromQueue(ws);
+    removeHostedRooms(ws);
+    handlePlayerLeaveMatch(ws);
+    clients.delete(ws);
+    broadcastServerState();
+  });
+});
+
+// Periodically expire finished ad campaigns & revert to House Ads
+setInterval(() => {
+  if (adStore.purgeExpiredSlots()) {
+    broadcastServerState();
+  }
+}, 60_000 * 5);
+
+server.listen(PORT, HOST, () => {
+  console.log(`[BLOX PK Global Server] listening on http://${HOST}:${PORT} (ws: /ws)`);
+});

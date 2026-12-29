@@ -1,0 +1,1230 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Trophy,
+  Megaphone,
+  Volume2,
+  VolumeX,
+  Users,
+  Swords,
+  Lock,
+  Copy,
+  Check,
+  Sparkles,
+  ExternalLink,
+  RotateCcw,
+  Shield,
+  Target,
+  X,
+  Wifi,
+  WifiOff,
+  DoorOpen,
+  Globe,
+} from 'lucide-react';
+import {
+  AdAnalyticsSummary,
+  AdBoardSlot,
+  DEFAULT_AD_BOARDS,
+  Direction,
+  INITIAL_LEADERBOARD,
+  KickOutcome,
+  LeaderboardEntry,
+  MatchPhase,
+  RoundSummary,
+  TurnRole,
+} from './types';
+import { DIR_LABEL_BY_LANG, Lang, TAUNTS_BY_LANG, UI_TEXT, detectInitialLang } from './i18n';
+import AdStudioModal from './components/AdStudioModal';
+import { computeDirectionStats } from './aiOpponent';
+import { soundEngine } from './sound';
+import { StadiumScene } from './three/StadiumScene';
+import { PvpClient, ServerEvent, ServerOpponent } from './net/pvpClient';
+
+const TURN_SECONDS = 10;
+const BASE_ROUNDS = 5;
+
+// Coordinate conversion so player ALWAYS chooses relative to their current camera screen!
+function screenToWorld(dir: Direction, role: TurnRole): Direction {
+  if (role === 'kicker' || dir === 'center') return dir;
+  return dir === 'left' ? 'right' : 'left';
+}
+
+function worldToScreen(dir: Direction, role: TurnRole): Direction {
+  return screenToWorld(dir, role);
+}
+
+function dirArrow(dir: Direction): string {
+  if (dir === 'left') return '⬅️';
+  if (dir === 'center') return '⬆️';
+  return '➡️';
+}
+
+function getInitialNickname(): string {
+  try {
+    const saved = localStorage.getItem('bloxpk_name');
+    if (saved && saved.trim()) return saved.trim().slice(0, 14);
+  } catch {
+    // ignore storage errors
+  }
+  return `STRIKER_${Math.floor(100 + Math.random() * 900)}`;
+}
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<StadiumScene | null>(null);
+  const clientRef = useRef<PvpClient | null>(null);
+
+  // Language (Global EN default + KO toggle)
+  const [lang, setLang] = useState<Lang>(detectInitialLang);
+  const t = UI_TEXT[lang];
+  const dirLabels = DIR_LABEL_BY_LANG[lang];
+  const taunts = TAUNTS_BY_LANG[lang];
+
+  // Connection & live server stats
+  const [connected, setConnected] = useState(false);
+  const [onlineCount, setOnlineCount] = useState(1);
+
+  // Player profile & ranking
+  const [playerName, setPlayerName] = useState<string>(getInitialNickname);
+  const [playerMotto, setPlayerMotto] = useState('Mind game champion');
+  const [playerElo, setPlayerElo] = useState(1500);
+  const [playerStreak, setPlayerStreak] = useState(0);
+  const [rankingTab, setRankingTab] = useState<'all' | 'daily'>('all');
+  const [leaderboardAll, setLeaderboardAll] = useState<LeaderboardEntry[]>(INITIAL_LEADERBOARD);
+  const [leaderboardDaily, setLeaderboardDaily] = useState<LeaderboardEntry[]>(INITIAL_LEADERBOARD);
+
+  // Ad board monetization state (synced from server)
+  const [adBoards, setAdBoards] = useState<AdBoardSlot[]>(DEFAULT_AD_BOARDS);
+  const [adSummary, setAdSummary] = useState<AdAnalyticsSummary>({
+    totalImpressions: 16100,
+    totalClicks: 655,
+    avgCtr: 4.07,
+    pendingCount: 0,
+    approvedRevenueUsd: 0,
+  });
+  const [adModalOpen, setAdModalOpen] = useState(false);
+  const [activeSponsorIdx, setActiveSponsorIdx] = useState(0);
+
+  // Sound & Invite Room helpers
+  const [muted, setMuted] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [hostedRoomCode, setHostedRoomCode] = useState<string | null>(null);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [roomError, setRoomError] = useState<string | null>(null);
+
+  // Match state (server-authoritative)
+  const [phase, setPhase] = useState<MatchPhase>('lobby');
+  const [matchStatusText, setMatchStatusText] = useState('');
+  const [isBotMatch, setIsBotMatch] = useState(false);
+  const [opponent, setOpponent] = useState<ServerOpponent>({
+    name: 'ROBLOX_RONALDO',
+    elo: 1500,
+    streak: 0,
+    motto: '',
+    jerseyColor: '#ef4444',
+    isBot: true,
+    kickHistory: [],
+    keepHistory: [],
+  });
+
+  const [turnIndex, setTurnIndex] = useState(0);
+  const [roundNumber, setRoundNumber] = useState(1);
+  const [playerRole, setPlayerRole] = useState<TurnRole>('kicker');
+  const [playerShots, setPlayerShots] = useState<KickOutcome[]>([]);
+  const [oppShots, setOppShots] = useState<KickOutcome[]>([]);
+  const [playerKickHistory, setPlayerKickHistory] = useState<Direction[]>([]);
+  const [playerKeepHistory, setPlayerKeepHistory] = useState<Direction[]>([]);
+
+  // 10-second mind-game turn state
+  const [timeLeft, setTimeLeft] = useState(TURN_SECONDS);
+  const [selectedScreenDir, setSelectedScreenDir] = useState<Direction | null>(null);
+  const [playerLocked, setPlayerLocked] = useState(false);
+  const [opponentLocked, setOpponentLocked] = useState(false);
+  const [playerBubble, setPlayerBubble] = useState<string | null>(null);
+  const [opponentBubble, setOpponentBubble] = useState<string | null>(null);
+
+  const [lastRound, setLastRound] = useState<RoundSummary | null>(null);
+  const [winner, setWinner] = useState<'you' | 'opponent' | null>(null);
+  const [matchEndReason, setMatchEndReason] = useState<string | undefined>(undefined);
+  const [lastEloDelta, setLastEloDelta] = useState(0);
+  const [finalScores, setFinalScores] = useState<{ you: number; opp: number }>({ you: 0, opp: 0 });
+
+  // Refs for fresh state inside WS event listener
+  const playerNameRef = useRef(playerName);
+  playerNameRef.current = playerName;
+  const playerMottoRef = useRef(playerMotto);
+  playerMottoRef.current = playerMotto;
+  const opponentRef = useRef(opponent);
+  opponentRef.current = opponent;
+  const selectedDirRef = useRef<Direction | null>(null);
+  selectedDirRef.current = selectedScreenDir;
+  const pendingAutoJoinRoomRef = useRef<string | null>(null);
+
+  const isSuddenDeath = roundNumber > BASE_ROUNDS;
+
+  // Save nickname locally
+  useEffect(() => {
+    try {
+      if (playerName.trim()) localStorage.setItem('bloxpk_name', playerName.trim());
+    } catch {
+      // ignore
+    }
+  }, [playerName]);
+
+  // Detect ?room=XXXXX invite query parameter on load
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('room');
+    if (code && code.trim()) {
+      const normalized = code.trim().toUpperCase();
+      setJoinCodeInput(normalized);
+      pendingAutoJoinRoomRef.current = normalized;
+    }
+  }, []);
+
+  // Mount Three.js 3D Roblox Stadium once
+  useEffect(() => {
+    if (!mountRef.current) return;
+    const stadium = new StadiumScene(mountRef.current, adBoards);
+    sceneRef.current = stadium;
+    return () => {
+      stadium.dispose();
+      sceneRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sync LED ad boards into 3D scene
+  useEffect(() => {
+    sceneRef.current?.setAdBoards(adBoards);
+  }, [adBoards]);
+
+  // Rotate featured sponsor card every 8 seconds
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setActiveSponsorIdx((prev) => (prev + 1) % 4);
+    }, 8000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Connect WebSocket PvP Client
+  useEffect(() => {
+    const handleEvent = (ev: ServerEvent) => {
+      if (ev.type === 'server_state') {
+        setOnlineCount(ev.onlineCount);
+        setLeaderboardAll(ev.leaderboardAll);
+        setLeaderboardDaily(ev.leaderboardDaily);
+        if (ev.adBoards && ev.adBoards.length > 0) {
+          setAdBoards(ev.adBoards);
+        } else if (ev.champion) {
+          setAdBoards((prev) =>
+            prev.map((slot) =>
+              slot.isChampionSlot
+                ? {
+                    ...slot,
+                    brandName: `👑 1위: ${ev.champion.name}`,
+                    tagline: `${ev.champion.streak}연승 · "${ev.champion.motto}"`,
+                  }
+                : slot,
+            ),
+          );
+        }
+        if (ev.adSummary) {
+          setAdSummary(ev.adSummary);
+        }
+        return;
+      }
+
+      if (ev.type === 'profile_sync') {
+        setPlayerElo(ev.profile.elo);
+        setPlayerStreak(ev.profile.streak);
+        setPlayerKickHistory(ev.profile.kickHistory || []);
+        setPlayerKeepHistory(ev.profile.keepHistory || []);
+        return;
+      }
+
+      if (ev.type === 'match_status') {
+        if (ev.status === 'cancelled') {
+          setHostedRoomCode(null);
+          setPhase('lobby');
+        } else {
+          setMatchStatusText(ev.message);
+          setPhase('matching');
+        }
+        return;
+      }
+
+      if (ev.type === 'room_created') {
+        setRoomError(null);
+        setHostedRoomCode(ev.code);
+        setMatchStatusText(`친구 초대 방 [${ev.code}] 생성 완료! 링크를 공유해 기다리는 중...`);
+        setPhase('matching');
+        return;
+      }
+
+      if (ev.type === 'room_error') {
+        setRoomError(ev.message);
+        setHostedRoomCode(null);
+        setPhase('lobby');
+        return;
+      }
+
+      if (ev.type === 'match_start') {
+        setHostedRoomCode(null);
+        setRoomError(null);
+        setIsBotMatch(ev.isBot);
+        setOpponent(ev.opponent);
+        setTurnIndex(ev.turnIndex);
+        setRoundNumber(ev.roundNumber);
+        setPlayerRole(ev.yourRole);
+        setPlayerShots([]);
+        setOppShots([]);
+        setPlayerKickHistory(ev.yourProfile.kickHistory || []);
+        setPlayerKeepHistory(ev.yourProfile.keepHistory || []);
+        setTimeLeft(ev.timeLeft);
+        setSelectedScreenDir(null);
+        setPlayerLocked(false);
+        setOpponentLocked(false);
+        setPlayerBubble(null);
+        setOpponentBubble(null);
+        setLastRound(null);
+        setWinner(null);
+        setMatchEndReason(undefined);
+
+        if (ev.yourRole === 'kicker') {
+          sceneRef.current?.setTeamColors('#2563eb', ev.opponent.jerseyColor);
+        } else {
+          sceneRef.current?.setTeamColors(ev.opponent.jerseyColor, '#2563eb');
+        }
+        sceneRef.current?.resetForNextTurn(ev.yourRole);
+        soundEngine.playWhistle();
+        setPhase('choosing');
+        return;
+      }
+
+      if (ev.type === 'turn_start') {
+        setTurnIndex(ev.turnIndex);
+        setRoundNumber(ev.roundNumber);
+        setPlayerRole(ev.yourRole);
+        setTimeLeft(ev.timeLeft);
+        setSelectedScreenDir(null);
+        setPlayerLocked(false);
+        setOpponentLocked(false);
+        setPlayerBubble(null);
+        setOpponentBubble(null);
+        setPlayerKickHistory(ev.yourKickHistory || []);
+        setPlayerKeepHistory(ev.yourKeepHistory || []);
+        setOpponent((prev) => ({
+          ...prev,
+          kickHistory: ev.opponentKickHistory || [],
+          keepHistory: ev.opponentKeepHistory || [],
+        }));
+
+        const oppColor = opponentRef.current.jerseyColor || '#ef4444';
+        if (ev.yourRole === 'kicker') {
+          sceneRef.current?.setTeamColors('#2563eb', oppColor);
+        } else {
+          sceneRef.current?.setTeamColors(oppColor, '#2563eb');
+        }
+        sceneRef.current?.resetForNextTurn(ev.yourRole);
+        soundEngine.playWhistle();
+        setPhase('choosing');
+        return;
+      }
+
+      if (ev.type === 'timer_tick') {
+        setTimeLeft(ev.timeLeft);
+        if (ev.timeLeft > 0) {
+          soundEngine.playTick(ev.timeLeft <= 3);
+        }
+        return;
+      }
+
+      if (ev.type === 'opponent_locked') {
+        setOpponentLocked(true);
+        return;
+      }
+
+      if (ev.type === 'opponent_taunt') {
+        setOpponentBubble(ev.text);
+        soundEngine.playTauntPop();
+        return;
+      }
+
+      if (ev.type === 'turn_result') {
+        setPhase('animating');
+        sceneRef.current?.playKick({
+          kickerWorldDir: ev.kickerWorldDir,
+          keeperWorldDir: ev.keeperWorldDir,
+          outcome: ev.outcome,
+          onImpact: () => {
+            soundEngine.playKick();
+          },
+          onComplete: () => {
+            if (ev.outcome === 'goal') soundEngine.playGoal();
+            else soundEngine.playSave();
+
+            setPlayerShots(ev.yourShots);
+            setOppShots(ev.opponentShots);
+            setLastRound({
+              roundNumber: ev.roundNumber,
+              turnIndex: ev.turnIndex,
+              playerRole: ev.yourRole,
+              kickerDir: ev.kickerWorldDir,
+              keeperDir: ev.keeperWorldDir,
+              outcome: ev.outcome,
+            });
+            setPhase('round_result');
+          },
+        });
+        return;
+      }
+
+      if (ev.type === 'match_over') {
+        setWinner(ev.winner);
+        setMatchEndReason(ev.reason);
+        setLastEloDelta(ev.eloDelta);
+        setPlayerElo(ev.newElo);
+        setPlayerStreak(ev.newStreak);
+        setFinalScores({ you: ev.yourScore, opp: ev.opponentScore });
+        setPhase('match_over');
+      }
+    };
+
+    const client = new PvpClient(handleEvent, (isConn) => {
+      setConnected(isConn);
+      if (isConn) {
+        client.hello(playerNameRef.current, playerMottoRef.current);
+        if (pendingAutoJoinRoomRef.current) {
+          const code = pendingAutoJoinRoomRef.current;
+          pendingAutoJoinRoomRef.current = null;
+          client.joinRoom(code, playerNameRef.current, playerMottoRef.current);
+        }
+      }
+    });
+    clientRef.current = client;
+
+    return () => {
+      client.dispose();
+      clientRef.current = null;
+    };
+  }, []);
+
+  // Keyboard shortcuts (A / S / D or Arrow keys, Space to lock)
+  useEffect(() => {
+    if (phase !== 'choosing') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (adModalOpen) return;
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') handlePickDirection('left');
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') handlePickDirection('center');
+      else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') handlePickDirection('right');
+      else if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        handleLockChoice();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, playerLocked, selectedScreenDir, playerRole, adModalOpen]);
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    soundEngine.muted = next;
+  };
+
+  const toggleLang = () => {
+    soundEngine.playClick();
+    const next: Lang = lang === 'en' ? 'ko' : 'en';
+    setLang(next);
+    try {
+      localStorage.setItem('bloxpk_lang', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleQuickMatch = () => {
+    soundEngine.playClick();
+    setRoomError(null);
+    setHostedRoomCode(null);
+    setMatchStatusText('실시간 PvP 매칭 큐 입장 중...');
+    setPhase('matching');
+    clientRef.current?.quickMatch(playerName, playerMotto);
+  };
+
+  const handleCreateRoom = () => {
+    soundEngine.playClick();
+    setRoomError(null);
+    setMatchStatusText('친구 초대 방 생성 중...');
+    setPhase('matching');
+    clientRef.current?.createRoom(playerName, playerMotto);
+  };
+
+  const handleJoinRoomByCode = () => {
+    const code = joinCodeInput.trim().toUpperCase();
+    if (!code) return;
+    soundEngine.playClick();
+    setRoomError(null);
+    setMatchStatusText(`방 [${code}] 입장 중...`);
+    setPhase('matching');
+    clientRef.current?.joinRoom(code, playerName, playerMotto);
+  };
+
+  const handleCancelMatch = () => {
+    soundEngine.playClick();
+    clientRef.current?.cancelMatch();
+    setHostedRoomCode(null);
+    setPhase('lobby');
+  };
+
+  const handleReturnLobby = () => {
+    soundEngine.playClick();
+    if (phase === 'choosing' || phase === 'animating' || phase === 'round_result') {
+      clientRef.current?.leaveMatch();
+    } else if (phase === 'matching') {
+      clientRef.current?.cancelMatch();
+    }
+    setHostedRoomCode(null);
+    setPhase('lobby');
+  };
+
+  const handleCopyRoomLink = (code: string) => {
+    const url = `${window.location.origin}${window.location.pathname}?room=${code}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedLink(true);
+    soundEngine.playClick();
+    window.setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handlePickDirection = (screenDir: Direction) => {
+    if (phase !== 'choosing' || playerLocked) return;
+    soundEngine.playClick();
+    setSelectedScreenDir(screenDir);
+    const worldDir = screenToWorld(screenDir, playerRole);
+    sceneRef.current?.setSelectedZone(worldDir);
+    clientRef.current?.sendPick(worldDir, false);
+  };
+
+  const handleLockChoice = () => {
+    if (phase !== 'choosing' || playerLocked) return;
+    const dir = selectedDirRef.current;
+    if (!dir) return;
+    soundEngine.playLock();
+    setPlayerLocked(true);
+    const worldDir = screenToWorld(dir, playerRole);
+    clientRef.current?.sendPick(worldDir, true);
+  };
+
+  const handleSendTaunt = (text: string) => {
+    if (phase !== 'choosing') return;
+    soundEngine.playTauntPop();
+    setPlayerBubble(text);
+    clientRef.current?.sendTaunt(text);
+  };
+
+  // Convert opponent's stored world-direction history into PLAYER'S CURRENT SCREEN VIEW!
+  const oppRelevantWorldHistory =
+    playerRole === 'kicker' ? opponent.keepHistory : opponent.kickHistory;
+  const oppScreenHistory = useMemo(
+    () => oppRelevantWorldHistory.map((wd) => worldToScreen(wd, playerRole)),
+    [oppRelevantWorldHistory, playerRole],
+  );
+  const oppStats = useMemo(() => computeDirectionStats(oppScreenHistory), [oppScreenHistory]);
+
+  const myRelevantWorldHistory =
+    playerRole === 'kicker' ? playerKickHistory : playerKeepHistory;
+  const myScreenHistory = useMemo(
+    () => myRelevantWorldHistory.map((wd) => worldToScreen(wd, playerRole)),
+    [myRelevantWorldHistory, playerRole],
+  );
+  const myStats = useMemo(() => computeDirectionStats(myScreenHistory), [myScreenHistory]);
+
+  const paidAdSlots = useMemo(() => adBoards.filter((s) => !s.isChampionSlot), [adBoards]);
+  const featuredSponsor = paidAdSlots[activeSponsorIdx % paidAdSlots.length];
+
+  const handleTrackSponsorClick = (slotId: string) => {
+    fetch('/api/ads/click', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slotId }),
+    }).catch(() => {});
+  };
+
+  const activeLeaderboard = rankingTab === 'all' ? leaderboardAll : leaderboardDaily;
+  const playerScore = playerShots.filter((s) => s === 'goal').length;
+  const oppScore = oppShots.filter((s) => s === 'goal').length;
+  const displayDots = Math.max(BASE_ROUNDS, playerShots.length, oppShots.length);
+
+  return (
+    <div className="game-shell">
+      {/* 3D Roblox Stadium WebGL Canvas */}
+      <div ref={mountRef} className="canvas-mount" />
+
+      {/* TOP BAR */}
+      <div className="top-hud">
+        {/* Left: Brand & Quick Actions */}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            className="blox-btn"
+            style={{ padding: '9px 14px', background: '#1e293b', color: '#f8fafc', fontSize: 13 }}
+            onClick={handleReturnLobby}
+            title="로비로 돌아가기"
+          >
+            ⚽ BLOX PK
+          </button>
+            <button
+            className="blox-btn"
+            style={{ padding: '9px 13px', background: '#7c3aed', color: '#ffffff', fontSize: 12 }}
+            onClick={() => {
+              soundEngine.playClick();
+              setAdModalOpen(true);
+            }}
+            data-testid="open-ad-studio-btn"
+          >
+            <Megaphone size={15} />
+            {t.adMarketBtn} {adSummary.pendingCount > 0 ? `(${adSummary.pendingCount})` : ''}
+          </button>
+          <div
+            className="blox-panel"
+            style={{
+              padding: '6px 11px',
+              borderRadius: 999,
+              fontSize: 11,
+              fontWeight: 800,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              color: connected ? '#4ade80' : '#f87171',
+            }}
+            data-testid="connection-badge"
+          >
+            {connected ? <Wifi size={13} /> : <WifiOff size={13} />}
+            {connected ? t.liveOnline(onlineCount) : t.reconnecting}
+          </div>
+        </div>
+
+        {/* Center: Live Scoreboard (visible in match) */}
+        {phase !== 'lobby' && phase !== 'matching' && (
+          <div className="blox-panel scoreboard">
+            <div className="team-col">
+              <div className="team-name" style={{ color: '#60a5fa' }}>
+                <span>{playerName}</span>
+                {playerRole === 'kicker' && <span style={{ fontSize: 11 }}>⚽</span>}
+              </div>
+              <div className="dots-row">
+                {Array.from({ length: displayDots }).map((_, i) => (
+                  <div key={i} className={`shot-dot ${playerShots[i] ?? ''}`}>
+                    {playerShots[i] === 'goal' ? 'O' : playerShots[i] === 'saved' ? 'X' : ''}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="score-center">
+              <div className="score-nums">
+                {playerScore} : {oppScore}
+              </div>
+              <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginTop: 4 }}>
+                <span className={`round-badge ${isSuddenDeath ? 'sudden' : ''}`} style={{ marginTop: 0 }}>
+                  {t.roundLabel(roundNumber, BASE_ROUNDS, isSuddenDeath)}
+                </span>
+                <span
+                  className="round-badge"
+                  style={{
+                    marginTop: 0,
+                    background: isBotMatch ? 'rgba(148,163,184,0.22)' : 'rgba(34,197,94,0.25)',
+                    color: isBotMatch ? '#cbd5e1' : '#86efac',
+                  }}
+                  data-testid="match-mode-badge"
+                >
+                  {isBotMatch ? '🤖 PATTERN AI' : '⚡ LIVE PvP'}
+                </span>
+              </div>
+            </div>
+
+            <div className="team-col right">
+              <div className="team-name" style={{ color: '#fb7185' }}>
+                {playerRole === 'keeper' && <span style={{ fontSize: 11 }}>⚽</span>}
+                <span>{opponent.name}</span>
+              </div>
+              <div className="dots-row">
+                {Array.from({ length: displayDots }).map((_, i) => (
+                  <div key={i} className={`shot-dot ${oppShots[i] ?? ''}`}>
+                    {oppShots[i] === 'goal' ? 'O' : oppShots[i] === 'saved' ? 'X' : ''}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Right: Language & Sound Toggle */}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            className="blox-btn"
+            style={{ padding: '9px 11px', background: '#1e293b', color: '#e2e8f0', fontSize: 12 }}
+            onClick={toggleLang}
+            data-testid="lang-toggle-btn"
+          >
+            <Globe size={15} />
+            {lang === 'en' ? 'EN' : 'KO'}
+          </button>
+          <button
+            className="blox-btn"
+            style={{ padding: '9px 12px', background: '#1e293b', color: '#e2e8f0' }}
+            onClick={toggleMute}
+            aria-label="Toggle Sound"
+          >
+            {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          </button>
+        </div>
+      </div>
+
+      {/* IN-MATCH 10-SECOND MIND GAME HUD */}
+      {phase === 'choosing' && (
+        <>
+          <div className="countdown-center">
+            <div className={`role-pill ${playerRole}`} data-testid="role-banner">
+              {playerRole === 'kicker' ? t.kickerRole : t.keeperRole}
+            </div>
+            <div className={`timer-ring ${timeLeft <= 3 ? 'urgent' : ''}`}>
+              <div className="timer-num">{timeLeft}s</div>
+              <div className="timer-sub">
+                {opponentLocked ? t.oppLocked : t.oppThinking}
+              </div>
+            </div>
+          </div>
+
+          {/* Speech bubbles */}
+          {opponentBubble && (
+            <div className="taunt-bubble opponent" data-testid="opponent-taunt-bubble">
+              <span style={{ fontSize: 11, color: '#e11d48', marginRight: 6 }}>{opponent.name}:</span>
+              {opponentBubble}
+            </div>
+          )}
+          {playerBubble && (
+            <div className="taunt-bubble player">
+              <span style={{ fontSize: 11, color: '#0284c7', marginRight: 6 }}>나:</span>
+              {playerBubble}
+            </div>
+          )}
+
+          {/* LEFT PANEL: Opponent Pattern Intel (Mind-Game Core!) */}
+          <div className="blox-panel pattern-panel">
+            <div className="pattern-title">
+              <span>{t.patternTitle}</span>
+              <span style={{ color: '#94a3b8', fontSize: 10 }}>{t.samples(oppStats.total)}</span>
+            </div>
+            <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 8 }}>
+              {playerRole === 'kicker'
+                ? t.oppDiveTendency(opponent.name)
+                : t.oppKickTendency(opponent.name)}
+            </div>
+
+            {(['left', 'center', 'right'] as Direction[]).map((d) => {
+              const pct = oppStats[d];
+              const color = d === 'left' ? '#38bdf8' : d === 'center' ? '#facc15' : '#fb7185';
+              return (
+                <div key={d} className="pattern-bar-row">
+                  <span>{dirArrow(d)} {dirLabels[d]}</span>
+                  <div className="bar-track">
+                    <div className="bar-fill" style={{ width: `${pct}%`, background: color }} />
+                  </div>
+                  <span style={{ textAlign: 'right', color }}>{pct}%</span>
+                </div>
+              );
+            })}
+
+            <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid rgba(148,163,184,0.2)' }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700 }}>{t.recentFive}</div>
+              <div className="recent-chips">
+                {oppStats.recent.length > 0 ? (
+                  oppStats.recent.map((d, i) => (
+                    <span key={i} className="dir-chip">
+                      {dirArrow(d)} {dirLabels[d]}
+                    </span>
+                  ))
+                ) : (
+                  <span style={{ fontSize: 11, color: '#64748b' }}>{t.firstMatchData}</span>
+                )}
+              </div>
+            </div>
+
+            {myStats.total > 0 && (
+              <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid rgba(148,163,184,0.2)', fontSize: 11, color: '#94a3b8' }}>
+                {t.myExposedPattern}: ⬅️{myStats.left}% · ⬆️{myStats.center}% · ➡️{myStats.right}%
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT PANEL: Non-intrusive Sponsor Link Card */}
+          {featuredSponsor && (
+            <div className="blox-panel sponsor-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <span style={{ fontSize: 10, fontWeight: 900, color: featuredSponsor.accentColor }}>
+                  STADIUM SPONSOR
+                </span>
+                <span style={{ fontSize: 10, color: '#94a3b8' }}>
+                  노출 {(featuredSponsor.impressions ?? adSummary.totalImpressions).toLocaleString()}
+                </span>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 900, marginBottom: 2 }}>{featuredSponsor.brandName}</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 9 }}>{featuredSponsor.tagline}</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <a
+                  href={featuredSponsor.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => handleTrackSponsorClick(featuredSponsor.id)}
+                  className="blox-btn"
+                  style={{
+                    flex: 1,
+                    padding: '6px 8px',
+                    fontSize: 11,
+                    background: featuredSponsor.accentColor,
+                    color: '#09090b',
+                    textDecoration: 'none',
+                  }}
+                >
+                  {t.sponsorVisit} <ExternalLink size={12} />
+                </a>
+                <button
+                  className="blox-btn"
+                  style={{ padding: '6px 8px', fontSize: 11, background: '#334155', color: '#f8fafc' }}
+                  onClick={() => setAdModalOpen(true)}
+                >
+                  {t.sponsorBook}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* BOTTOM DOCK: Taunts + Pure 3-Way Left / Center / Right Buttons */}
+          <div className="bottom-dock">
+            <div className="taunt-bar">
+              {taunts.map((item) => (
+                <button
+                  key={item.id}
+                  className="taunt-chip-btn"
+                  onClick={() => handleSendTaunt(item.text)}
+                  data-testid={`taunt-${item.id}`}
+                >
+                  {item.text}
+                </button>
+              ))}
+            </div>
+
+            <div className="direction-row">
+              {(['left', 'center', 'right'] as Direction[]).map((dir) => {
+                const isSelected = selectedScreenDir === dir;
+                const keyHint = dir === 'left' ? 'A / ←' : dir === 'center' ? 'S / ↑' : 'D / →';
+                return (
+                  <button
+                    key={dir}
+                    className={`blox-btn dir-btn ${isSelected ? (playerLocked ? 'locked' : 'selected') : ''}`}
+                    disabled={playerLocked}
+                    onClick={() => handlePickDirection(dir)}
+                    data-testid={`dir-${dir}`}
+                  >
+                    <span style={{ fontSize: 22 }}>{dirArrow(dir)}</span>
+                    <span>
+                      {dirLabels[dir]} {playerRole === 'kicker' ? t.shoot : t.dive}
+                    </span>
+                    <span style={{ fontSize: 11, opacity: 0.72 }}>{keyHint}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                className="blox-btn lock-btn"
+                disabled={!selectedScreenDir || playerLocked}
+                onClick={handleLockChoice}
+                data-testid="lock-choice-btn"
+              >
+                <Lock size={16} />
+                {playerLocked
+                  ? t.lockedWaiting
+                  : selectedScreenDir
+                    ? t.lockDir(dirLabels[selectedScreenDir])
+                    : t.pickPrompt}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ROUND RESULT BANNER */}
+      {phase === 'round_result' && lastRound && (
+        <div className={`result-banner ${lastRound.outcome}`}>
+          <div style={{ fontSize: 44, fontWeight: 900, letterSpacing: '0.04em' }}>
+            {lastRound.outcome === 'goal' ? 'GOAL!! ⚽🔥' : 'SUPER SAVE!! 🧤💥'}
+          </div>
+          <div style={{ fontSize: 15, fontWeight: 800, marginTop: 6 }}>
+            {lastRound.playerRole === 'kicker'
+              ? lastRound.outcome === 'goal'
+                ? '완벽하게 속였다! 득점 성공!'
+                : '앗! 상대 골키퍼에게 읽혔다!'
+              : lastRound.outcome === 'saved'
+                ? '기싸움 완승! 슈팅을 완벽히 막아냈다!'
+                : '아쉽다! 반대편으로 뚫렸다!'}
+          </div>
+        </div>
+      )}
+
+      {/* MATCHMAKING / FRIEND ROOM WAITING OVERLAY */}
+      {phase === 'matching' && (
+        <div className="overlay-backdrop">
+          <div className="blox-panel" style={{ padding: 28, textAlign: 'center', width: 420 }}>
+            <Swords size={42} color="#38bdf8" style={{ marginBottom: 12 }} />
+            <h2 style={{ margin: '0 0 8px', fontSize: 22 }}>
+              {hostedRoomCode ? '친구 대전 방 대기 중' : '실시간 PvP 매칭 중'}
+            </h2>
+            <p style={{ margin: '0 0 16px', color: '#cbd5e1', fontSize: 14, fontWeight: 600 }}>
+              {matchStatusText}
+            </p>
+
+            {hostedRoomCode && (
+              <div style={{ background: 'rgba(2,6,23,0.65)', padding: 16, borderRadius: 14, marginBottom: 16, border: '1.5px solid rgba(56,189,248,0.45)' }}>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}>방 코드 (친구에게 공유)</div>
+                <div
+                  style={{ fontSize: 34, fontWeight: 900, letterSpacing: '0.18em', color: '#38bdf8', margin: '6px 0 12px' }}
+                  data-testid="hosted-room-code"
+                >
+                  {hostedRoomCode}
+                </div>
+                <button
+                  className="blox-btn"
+                  style={{ width: '100%', padding: '11px', fontSize: 14, background: '#0284c7', color: '#ffffff' }}
+                  onClick={() => handleCopyRoomLink(hostedRoomCode)}
+                >
+                  {copiedLink ? <Check size={16} /> : <Copy size={16} />}
+                  {copiedLink ? '초대 링크 복사 완료!' : '1초 초대 링크 복사 (?room=' + hostedRoomCode + ')'}
+                </button>
+              </div>
+            )}
+
+            <button
+              className="blox-btn"
+              style={{ padding: '10px 22px', fontSize: 13, background: '#334155', color: '#f8fafc' }}
+              onClick={handleCancelMatch}
+            >
+              매칭 취소
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* LOBBY OVERLAY */}
+      {phase === 'lobby' && (
+        <div className="overlay-backdrop">
+          <div className="lobby-grid">
+            {/* Left: Start, Friend Room & Rules */}
+            <div className="blox-panel" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, background: 'rgba(168,85,247,0.22)', color: '#d8b4fe', fontSize: 12, fontWeight: 800, marginBottom: 10 }}>
+                  <Sparkles size={13} /> {t.lobbyTag}
+                </div>
+                <h1 style={{ margin: 0, fontSize: 32, fontWeight: 900, lineHeight: 1.12 }}>
+                  BLOX PK <span style={{ color: '#38bdf8' }}>PENALTY PvP</span>
+                </h1>
+                <p style={{ margin: '8px 0 0', fontSize: 14, color: '#cbd5e1', lineHeight: 1.5 }}>
+                  <b>{t.lobbySub1}</b>
+                  <br />
+                  {t.lobbySub2}
+                </p>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                    {t.nicknameLabel}
+                  </label>
+                  <input
+                    className="text-input"
+                    value={playerName}
+                    maxLength={14}
+                    onChange={(e) => setPlayerName(e.target.value)}
+                    onBlur={() => clientRef.current?.hello(playerName, playerMotto)}
+                    data-testid="nickname-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                    {t.mottoLabel}
+                  </label>
+                  <input
+                    className="text-input"
+                    value={playerMotto}
+                    maxLength={22}
+                    onChange={(e) => setPlayerMotto(e.target.value)}
+                    onBlur={() => clientRef.current?.hello(playerName, playerMotto)}
+                  />
+                </div>
+              </div>
+
+              {roomError && (
+                <div style={{ padding: '9px 12px', borderRadius: 10, background: 'rgba(239,68,68,0.2)', border: '1px solid #ef4444', color: '#fecaca', fontSize: 12, fontWeight: 700 }}>
+                  ⚠️ {roomError}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  className="blox-btn"
+                  style={{ flex: 1, minWidth: 190, padding: '15px 18px', fontSize: 17, background: 'linear-gradient(180deg, #22c55e, #16a34a)', color: '#ffffff' }}
+                  onClick={handleQuickMatch}
+                  disabled={!connected}
+                  data-testid="start-match-btn"
+                >
+                  <Swords size={20} />
+                  {t.quickMatch}
+                </button>
+                <button
+                  className="blox-btn"
+                  style={{ padding: '15px 16px', fontSize: 14, background: '#0284c7', color: '#ffffff' }}
+                  onClick={handleCreateRoom}
+                  disabled={!connected}
+                  data-testid="create-room-btn"
+                >
+                  <Users size={17} />
+                  {t.createRoom}
+                </button>
+              </div>
+
+              {/* Direct Friend Room Code Join */}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
+                <input
+                  className="text-input"
+                  style={{ flex: 1, padding: '8px 11px', fontSize: 13, textTransform: 'uppercase' }}
+                  value={joinCodeInput}
+                  maxLength={6}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  placeholder={t.joinPlaceholder}
+                  data-testid="join-code-input"
+                />
+                <button
+                  className="blox-btn"
+                  style={{ padding: '9px 14px', fontSize: 13, background: '#334155', color: '#f8fafc' }}
+                  disabled={!connected || !joinCodeInput.trim()}
+                  onClick={handleJoinRoomByCode}
+                  data-testid="join-room-btn"
+                >
+                  <DoorOpen size={15} />
+                  {t.joinBtn}
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: 12, color: '#cbd5e1' }}>
+                <div style={{ background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
+                  <Target size={16} color="#38bdf8" />
+                  <div style={{ fontWeight: 800, marginTop: 4 }}>10초 심리전</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>실유저 패턴 + 도발</div>
+                </div>
+                <div style={{ background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
+                  <Shield size={16} color="#fbbf24" />
+                  <div style={{ fontWeight: 800, marginTop: 4 }}>3.5초 폴백</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>대기 없는 즉시 대전</div>
+                </div>
+                <div style={{ background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
+                  <Megaphone size={16} color="#c084fc" />
+                  <div style={{ fontWeight: 800, marginTop: 4 }}>1위 전광판</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>실시간 LED 자동 반영</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Live All-time / Daily PvP Ranking Board */}
+            <div className="blox-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 11 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 900, fontSize: 16 }}>
+                  <Trophy size={19} color="#facc15" />
+                  {t.rankingTitle}
+                </div>
+                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700 }}>
+                  ELO: <b style={{ color: '#38bdf8' }}>{playerElo}</b> ({playerStreak}🔥)
+                </span>
+              </div>
+
+              {/* All-time vs Daily Tabs */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <button
+                  className="blox-btn"
+                  style={{
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    background: rankingTab === 'all' ? '#2563eb' : '#1e293b',
+                    color: '#ffffff',
+                  }}
+                  onClick={() => setRankingTab('all')}
+                >
+                  {t.allTimeTab}
+                </button>
+                <button
+                  className="blox-btn"
+                  style={{
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    background: rankingTab === 'daily' ? '#ea580c' : '#1e293b',
+                    color: '#ffffff',
+                  }}
+                  onClick={() => setRankingTab('daily')}
+                >
+                  {t.dailyTab}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {activeLeaderboard.slice(0, 6).map((entry) => {
+                  const isMe = entry.name.toLowerCase() === playerName.trim().toLowerCase();
+                  return (
+                    <div
+                      key={`${rankingTab}-${entry.name}-${entry.rank}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 11px',
+                        borderRadius: 12,
+                        background: isMe
+                          ? 'rgba(37, 99, 235, 0.35)'
+                          : entry.rank === 1
+                            ? 'rgba(234, 179, 8, 0.16)'
+                            : 'rgba(2, 6, 23, 0.45)',
+                        border: isMe
+                          ? '1.5px solid #60a5fa'
+                          : entry.rank === 1
+                            ? '1.5px solid rgba(250, 204, 21, 0.45)'
+                            : '1px solid rgba(148,163,184,0.16)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                        <span style={{ width: 22, fontWeight: 900, color: entry.rank === 1 ? '#facc15' : '#94a3b8' }}>
+                          #{entry.rank}
+                        </span>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 800 }}>
+                            {entry.rank === 1 && '👑 '}
+                            {entry.name}
+                          </div>
+                          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+                            {rankingTab === 'daily' ? `오늘 ${entry.wins}승` : `${entry.wins}승 ${entry.losses}패`} · {entry.streak}연승
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ fontWeight: 900, fontSize: 14, color: '#38bdf8' }}>{entry.elo}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                className="blox-btn"
+                style={{ marginTop: 'auto', padding: '11px 14px', fontSize: 13, background: 'linear-gradient(135deg, #7c3aed, #db2777)', color: '#ffffff' }}
+                onClick={() => {
+                  soundEngine.playClick();
+                  setAdModalOpen(true);
+                }}
+              >
+                <Megaphone size={16} />
+                {t.adMarketBannerBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MATCH OVER OVERLAY */}
+      {phase === 'match_over' && winner && (
+        <div className="overlay-backdrop">
+          <div className="blox-panel" style={{ padding: 28, width: 420, textAlign: 'center' }}>
+            <div style={{ fontSize: 46, marginBottom: 6 }}>
+              {winner === 'you' ? '🏆' : '😵'}
+            </div>
+            <h2 style={{ margin: 0, fontSize: 28, fontWeight: 900, color: winner === 'you' ? '#4ade80' : '#fb7185' }}>
+              {winner === 'you'
+                ? matchEndReason === 'opponent_left'
+                  ? '상대 기권 · 부전승!'
+                  : '승부차기 승리!'
+                : '아쉬운 패배!'}
+            </h2>
+            <div style={{ fontSize: 32, fontWeight: 900, margin: '10px 0' }}>
+              {finalScores.you} : {finalScores.opp}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 16, fontSize: 13, color: '#cbd5e1', marginBottom: 18 }}>
+              <span>
+                ELO: <b>{playerElo}</b>{' '}
+                <span style={{ color: lastEloDelta >= 0 ? '#4ade80' : '#f87171', fontWeight: 900 }}>
+                  ({lastEloDelta >= 0 ? `+${lastEloDelta}` : lastEloDelta})
+                </span>
+              </span>
+              <span>연승: <b>{playerStreak}연승</b></span>
+            </div>
+
+            {featuredSponsor && (
+              <a
+                href={featuredSponsor.url}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => handleTrackSponsorClick(featuredSponsor.id)}
+                style={{
+                  display: 'block',
+                  textDecoration: 'none',
+                  color: 'inherit',
+                  background: 'rgba(2,6,23,0.55)',
+                  padding: 12,
+                  borderRadius: 12,
+                  marginBottom: 18,
+                  textAlign: 'left',
+                  border: `1px solid ${featuredSponsor.accentColor}55`,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, fontWeight: 900, color: featuredSponsor.accentColor }}>
+                  <span>경기장 공식 스폰서</span>
+                  <span>방문하기 ↗</span>
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 800, marginTop: 2 }}>{featuredSponsor.brandName}</div>
+                <div style={{ fontSize: 12, color: '#cbd5e1' }}>{featuredSponsor.tagline}</div>
+              </a>
+            )}
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                className="blox-btn"
+                style={{ flex: 1, padding: '13px', fontSize: 15, background: '#22c55e', color: '#ffffff' }}
+                onClick={handleQuickMatch}
+              >
+                <RotateCcw size={16} />
+                바로 재도전
+              </button>
+              <button
+                className="blox-btn"
+                style={{ padding: '13px 16px', fontSize: 14, background: '#334155', color: '#f8fafc' }}
+                onClick={() => setPhase('lobby')}
+              >
+                <Users size={16} />
+                로비/랭킹
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AD BOARD MONETIZATION MARKET & ADMIN MODAL */}
+      {adModalOpen && (
+        <AdStudioModal
+          lang={lang}
+          adBoards={adBoards}
+          adSummary={adSummary}
+          onClose={() => setAdModalOpen(false)}
+          onBoardsUpdated={(boards, summary) => {
+            setAdBoards(boards);
+            if (summary) setAdSummary(summary);
+          }}
+        />
+      )}
+    </div>
+  );
+}

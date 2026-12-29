@@ -1,0 +1,629 @@
+import React, { useEffect, useState } from 'react';
+import {
+  X,
+  Megaphone,
+  BarChart3,
+  ShieldCheck,
+  CheckCircle2,
+  XCircle,
+  CreditCard,
+  RefreshCw,
+  ExternalLink,
+} from 'lucide-react';
+import { AdAnalyticsSummary, AdBoardSlot, AdSubmission } from '../types';
+import { Lang } from '../i18n';
+
+interface AdStudioModalProps {
+  lang: Lang;
+  adBoards: AdBoardSlot[];
+  adSummary: AdAnalyticsSummary;
+  onClose: () => void;
+  onBoardsUpdated: (boards: AdBoardSlot[], summary?: AdAnalyticsSummary) => void;
+}
+
+const SLOT_META: Record<string, { labelEn: string; labelKo: string; dailyUsd: number }> = {
+  'ad-left-outer': { labelEn: 'Left Outer #1', labelKo: '좌측 외곽 #1', dailyUsd: 7 },
+  'ad-left-inner': { labelEn: 'Left Prime #2 (Hot)', labelKo: '좌측 골대옆 #2 (인기)', dailyUsd: 12 },
+  'ad-right-inner': { labelEn: 'Right Prime #4 (Hot)', labelKo: '우측 골대옆 #4 (인기)', dailyUsd: 12 },
+  'ad-right-outer': { labelEn: 'Right Outer #5', labelKo: '우측 외곽 #5', dailyUsd: 7 },
+};
+
+function calcPriceUsd(slotId: string, days: number): number {
+  const daily = SLOT_META[slotId]?.dailyUsd ?? 7;
+  if (days === 7) return Math.round(daily * 7 * 0.8);
+  if (days === 30) return Math.round(daily * 30 * 0.65);
+  return daily;
+}
+
+export default function AdStudioModal({
+  lang,
+  adBoards,
+  adSummary,
+  onClose,
+  onBoardsUpdated,
+}: AdStudioModalProps) {
+  const isKo = lang === 'ko';
+  const [tab, setTab] = useState<'book' | 'analytics' | 'admin'>('book');
+
+  const [slotId, setSlotId] = useState('ad-left-inner');
+  const [days, setDays] = useState<1 | 7 | 30>(7);
+  const [brandName, setBrandName] = useState('MY INDIE GAME');
+  const [tagline, setTagline] = useState(isKo ? '지금 무료 플레이해보세요! 🔥' : 'Play Free in Browser Now! 🔥');
+  const [url, setUrl] = useState('https://example.com/mygame');
+  const [contact, setContact] = useState('dev@example.com');
+  const [bgColor, setBgColor] = useState('#1e1b4b');
+  const [accentColor, setAccentColor] = useState('#38bdf8');
+  const [imageUrl, setImageUrl] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitResult, setSubmitResult] = useState<{
+    ok: boolean;
+    msg: string;
+    checkoutUrl?: string | null;
+    submissionId?: string;
+  } | null>(null);
+
+  // Admin moderation state
+  const [adminKey, setAdminKey] = useState('bloxpk-admin');
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [submissions, setSubmissions] = useState<AdSubmission[]>([]);
+
+  const totalPriceUsd = calcPriceUsd(slotId, days);
+  const paidSlots = adBoards.filter((s) => !s.isChampionSlot);
+
+  const loadAdminData = async (key = adminKey) => {
+    setAdminLoading(true);
+    setAdminError(null);
+    try {
+      const resp = await fetch(`/api/admin/ads?adminKey=${encodeURIComponent(key)}`);
+      const data = await resp.json();
+      if (!resp.ok) {
+        setAdminError(data.error || 'Admin auth failed');
+        return;
+      }
+      setSubmissions(data.submissions || []);
+    } catch {
+      setAdminError('Network error');
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'admin') loadAdminData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  const handleSubmitAd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setSubmitResult(null);
+    try {
+      const resp = await fetch('/api/ads/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slotId,
+          days,
+          brandName,
+          tagline,
+          url,
+          contact,
+          bgColor,
+          accentColor,
+          imageUrl,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setSubmitResult({ ok: false, msg: data.error || 'Booking failed' });
+      } else {
+        const sub = data.submission as AdSubmission;
+        setSubmitResult({
+          ok: true,
+          checkoutUrl: sub.checkoutUrl,
+          submissionId: sub.id,
+          msg: sub.checkoutUrl
+            ? isKo
+              ? `예약 생성 완료 ($${sub.totalPriceUsd})! 아래 결제 버튼으로 카드/Apple Pay/PayPal 결제를 완료하세요.`
+              : `Booking created ($${sub.totalPriceUsd})! Complete global checkout below via Card / Apple Pay / PayPal.`
+            : isKo
+              ? `예약 신청 완료 ($${sub.totalPriceUsd} · ID: ${sub.id}) — 관리자 승인 즉시 전 세계 3D 경기장에 송출됩니다.`
+              : `Booked ($${sub.totalPriceUsd} · ID: ${sub.id}) — Goes live across all 3D stadiums right after admin review!`,
+        });
+      }
+    } catch {
+      setSubmitResult({ ok: false, msg: 'Server unreachable.' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReview = async (submissionId: string, action: 'approve' | 'reject') => {
+    setAdminError(null);
+    try {
+      const resp = await fetch('/api/admin/ads/review', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Key': adminKey,
+        },
+        body: JSON.stringify({ submissionId, action }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setAdminError(data.error || 'Review failed');
+        return;
+      }
+      if (data.boards) onBoardsUpdated(data.boards, data.summary);
+      await loadAdminData(adminKey);
+    } catch {
+      setAdminError('Request failed.');
+    }
+  };
+
+  return (
+    <div className="overlay-backdrop modal-top" onClick={onClose}>
+      <div className="blox-panel modal-card" onClick={(e) => e.stopPropagation()} data-testid="ad-studio-modal">
+        {/* Header */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 10 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 19, fontWeight: 900 }}>
+              {isKo ? '📢 글로벌 LED 광고판 마켓 (USD)' : '📢 Global Stadium LED Ad Market'}
+            </h2>
+            <p style={{ margin: '4px 0 0', fontSize: 12, color: '#94a3b8' }}>
+              {isKo
+                ? 'Card · Apple Pay · PayPal (Lemon Squeezy 글로벌 결제 지원) → 승인 즉시 3D 경기장 송출'
+                : 'Self-serve billboard behind the goal · Card / Apple Pay / PayPal · Live in all 3D matches after quick review'}
+            </p>
+          </div>
+          <button
+            className="blox-btn"
+            style={{ padding: 8, background: '#334155', color: '#f8fafc' }}
+            onClick={onClose}
+            aria-label="Close"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 16 }}>
+          <button
+            className="blox-btn"
+            style={{ padding: '10px 8px', fontSize: 13, background: tab === 'book' ? '#7c3aed' : '#1e293b', color: '#ffffff' }}
+            onClick={() => setTab('book')}
+            data-testid="tab-ad-book"
+          >
+            <Megaphone size={15} />
+            {isKo ? '광고 신청' : 'Book Ad'}
+          </button>
+          <button
+            className="blox-btn"
+            style={{ padding: '10px 8px', fontSize: 13, background: tab === 'analytics' ? '#0284c7' : '#1e293b', color: '#ffffff' }}
+            onClick={() => setTab('analytics')}
+            data-testid="tab-ad-analytics"
+          >
+            <BarChart3 size={15} />
+            {isKo ? '성과 리포트' : 'Analytics'}
+          </button>
+          <button
+            className="blox-btn"
+            style={{ padding: '10px 8px', fontSize: 13, background: tab === 'admin' ? '#d97706' : '#1e293b', color: '#ffffff' }}
+            onClick={() => setTab('admin')}
+            data-testid="tab-ad-admin"
+          >
+            <ShieldCheck size={15} />
+            {isKo ? '관리자 승인' : 'Admin'} {adSummary.pendingCount > 0 ? `(${adSummary.pendingCount})` : ''}
+          </button>
+        </div>
+
+        {/* TAB 1: SELF-SERVE GLOBAL BOOKING */}
+        {tab === 'book' && (
+          <form onSubmit={handleSubmitAd} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#94a3b8', marginBottom: 6 }}>
+                {isKo ? '1. 골대 뒤 노출 위치 선택 (중앙은 글로벌 1위 무료 전용)' : '1. Choose Behind-the-Goal Slot (Center is reserved for #1 Global Champ)'}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+                {adBoards.map((slot) => {
+                  const isChamp = Boolean(slot.isChampionSlot);
+                  const active = slot.id === slotId;
+                  const meta = SLOT_META[slot.id];
+                  return (
+                    <button
+                      type="button"
+                      key={slot.id}
+                      disabled={isChamp}
+                      onClick={() => setSlotId(slot.id)}
+                      style={{
+                        padding: '8px 4px',
+                        borderRadius: 10,
+                        border: active
+                          ? '2px solid #38bdf8'
+                          : isChamp
+                            ? '1.5px solid #facc15'
+                            : '1.5px solid rgba(148,163,184,0.28)',
+                        background: active
+                          ? 'rgba(56,189,248,0.22)'
+                          : isChamp
+                            ? 'rgba(234,179,8,0.16)'
+                            : 'rgba(2,6,23,0.6)',
+                        color: '#f8fafc',
+                        cursor: isChamp ? 'not-allowed' : 'pointer',
+                        fontSize: 11,
+                        fontWeight: 800,
+                      }}
+                    >
+                      <div>{isChamp ? '👑 #1' : `#${slot.positionIndex + 1}`}</div>
+                      <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
+                        {isChamp ? (isKo ? '1위 무료' : 'Champ Free') : `$${meta?.dailyUsd ?? 7}/day`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Live LED Board Preview */}
+            <div
+              style={{
+                borderRadius: 12,
+                padding: '14px 16px',
+                background: `linear-gradient(135deg, ${bgColor}, #020617)`,
+                borderTop: `4px solid ${accentColor}`,
+                borderBottom: `4px solid ${accentColor}`,
+                textAlign: 'center',
+                position: 'relative',
+              }}
+            >
+              <span
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  left: 10,
+                  padding: '2px 7px',
+                  borderRadius: 4,
+                  background: accentColor,
+                  color: '#09090b',
+                  fontSize: 10,
+                  fontWeight: 900,
+                }}
+              >
+                LED PREVIEW
+              </span>
+              <div style={{ fontSize: 22, fontWeight: 900, color: '#ffffff', textShadow: `0 0 12px ${accentColor}` }}>
+                {brandName || 'BRAND NAME'}
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0', marginTop: 4 }}>
+                {tagline || 'Your tagline here'}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                  {isKo ? '브랜드 / 게임 / 채널명' : 'Brand / Game / Channel Name'}
+                </label>
+                <input
+                  className="text-input"
+                  value={brandName}
+                  maxLength={24}
+                  required
+                  onChange={(e) => setBrandName(e.target.value)}
+                  data-testid="ad-brand-input"
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                  {isKo ? '한 줄 홍보 문구' : 'Short Tagline'}
+                </label>
+                <input
+                  className="text-input"
+                  value={tagline}
+                  maxLength={38}
+                  required
+                  onChange={(e) => setTagline(e.target.value)}
+                  data-testid="ad-tagline-input"
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                  {isKo ? '클릭 이동 URL' : 'Destination URL'}
+                </label>
+                <input className="text-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://..." />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
+                  {isKo ? '이메일 (영수증/리포트용)' : 'Email (Receipt & Analytics)'}
+                </label>
+                <input className="text-input" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="you@domain.com" />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <label style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}>{isKo ? '배경' : 'BG'}</label>
+                <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} />
+                <label style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}>{isKo ? '네온' : 'Glow'}</label>
+                <input type="color" value={accentColor} onChange={(e) => setAccentColor(e.target.value)} />
+              </div>
+              <input
+                className="text-input"
+                style={{ flex: 1, minWidth: 180, fontSize: 12, padding: '8px 10px' }}
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder={isKo ? '배너 이미지 URL (선택, https://...)' : 'Optional Banner Image URL (https://...)'}
+              />
+            </div>
+
+            {/* Duration & USD Pricing */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              {([1, 7, 30] as const).map((d) => (
+                <button
+                  type="button"
+                  key={d}
+                  onClick={() => setDays(d)}
+                  style={{
+                    padding: '10px 8px',
+                    borderRadius: 11,
+                    border: days === d ? '2px solid #a855f7' : '1.5px solid rgba(148,163,184,0.28)',
+                    background: days === d ? 'rgba(168,85,247,0.22)' : 'rgba(2,6,23,0.55)',
+                    color: '#f8fafc',
+                    cursor: 'pointer',
+                    fontWeight: 800,
+                    fontSize: 12,
+                  }}
+                >
+                  <div>{d === 1 ? (isKo ? '1일' : '1 Day') : d === 7 ? (isKo ? '7일 (20%↓)' : '7 Days (-20%)') : (isKo ? '30일 (35%↓)' : '30 Days (-35%)')}</div>
+                  <div style={{ color: '#c084fc', marginTop: 2, fontSize: 15 }}>${calcPriceUsd(slotId, d)}</div>
+                </button>
+              ))}
+            </div>
+
+            {submitResult && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: submitResult.ok ? 'rgba(34,197,94,0.18)' : 'rgba(239,68,68,0.18)',
+                  border: `1px solid ${submitResult.ok ? '#4ade80' : '#f87171'}`,
+                  color: submitResult.ok ? '#bbf7d0' : '#fecaca',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+                data-testid="ad-submit-feedback"
+              >
+                <div>{submitResult.msg}</div>
+                {submitResult.checkoutUrl && (
+                  <a
+                    href={submitResult.checkoutUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="blox-btn"
+                    style={{ padding: '9px 14px', background: '#22c55e', color: '#052e16', textDecoration: 'none', fontSize: 13 }}
+                  >
+                    <ExternalLink size={14} />
+                    {isKo ? 'Lemon Squeezy 글로벌 결제창 열기' : 'Proceed to Lemon Squeezy Checkout'}
+                  </a>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="blox-btn"
+              style={{ padding: '13px', fontSize: 15, background: 'linear-gradient(135deg, #7c3aed, #db2777)', color: '#ffffff' }}
+              data-testid="ad-submit-btn"
+            >
+              <CreditCard size={16} />
+              {submitting
+                ? isKo ? '처리 중...' : 'Processing...'
+                : isKo
+                  ? `$${totalPriceUsd} 글로벌 광고 슬롯 예약 (Card · Apple Pay · PayPal)`
+                  : `Book Ad Slot for $${totalPriceUsd} (Card · Apple Pay · PayPal)`}
+            </button>
+          </form>
+        )}
+
+        {/* TAB 2: ANALYTICS REPORT */}
+        {tab === 'analytics' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '누적 노출수' : 'Impressions'}</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: '#38bdf8' }}>
+                  {adSummary.totalImpressions.toLocaleString()}
+                </div>
+              </div>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '누적 클릭수' : 'Clicks'}</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: '#4ade80' }}>
+                  {adSummary.totalClicks.toLocaleString()}
+                </div>
+              </div>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '평균 CTR' : 'Avg CTR'}</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: '#facc15' }}>{adSummary.avgCtr}%</div>
+              </div>
+              <div style={{ background: 'rgba(2,6,23,0.6)', padding: 12, borderRadius: 12 }}>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>{isKo ? '승인 매출' : 'Revenue'}</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: '#c084fc' }}>
+                  ${adSummary.approvedRevenueUsd.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {paidSlots.map((slot) => {
+                const imp = slot.impressions || 0;
+                const clk = slot.clicks || 0;
+                const ctr = imp > 0 ? ((clk / imp) * 100).toFixed(2) : '0.00';
+                return (
+                  <div
+                    key={slot.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '11px 14px',
+                      borderRadius: 12,
+                      background: 'rgba(2,6,23,0.55)',
+                      borderLeft: `4px solid ${slot.accentColor}`,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 900 }}>
+                        #{slot.positionIndex + 1} · {slot.brandName}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#94a3b8' }}>{slot.tagline}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 14, fontSize: 12, fontWeight: 800 }}>
+                      <span>{isKo ? '노출' : 'Imp'} <b style={{ color: '#38bdf8' }}>{imp.toLocaleString()}</b></span>
+                      <span>{isKo ? '클릭' : 'Clk'} <b style={{ color: '#4ade80' }}>{clk.toLocaleString()}</b></span>
+                      <span>CTR <b style={{ color: '#facc15' }}>{ctr}%</b></span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: ADMIN MODERATION */}
+        {tab === 'admin' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                className="text-input"
+                type="password"
+                value={adminKey}
+                onChange={(e) => setAdminKey(e.target.value)}
+                placeholder="Admin Key (default: bloxpk-admin)"
+                style={{ flex: 1 }}
+              />
+              <button
+                className="blox-btn"
+                style={{ padding: '10px 14px', background: '#334155', color: '#f8fafc', fontSize: 12 }}
+                onClick={() => loadAdminData(adminKey)}
+              >
+                <RefreshCw size={14} />
+                {isKo ? '조회' : 'Load'}
+              </button>
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>
+              * Demo key: <code>bloxpk-admin</code> · Webhook: <code>POST /api/webhooks/lemonsqueezy</code>
+            </div>
+
+            {adminError && (
+              <div style={{ padding: 10, borderRadius: 10, background: 'rgba(239,68,68,0.2)', color: '#fecaca', fontSize: 12 }}>
+                ⚠️ {adminError}
+              </div>
+            )}
+
+            {adminLoading ? (
+              <div style={{ textAlign: 'center', padding: 20, color: '#94a3b8', fontSize: 13 }}>Loading...</div>
+            ) : submissions.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: 24, color: '#94a3b8', fontSize: 13, background: 'rgba(2,6,23,0.45)', borderRadius: 12 }}>
+                {isKo ? '대기 중인 광고 신청이 없습니다.' : 'No ad bookings yet.'}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                {submissions.map((sub) => (
+                  <div
+                    key={sub.id}
+                    style={{
+                      padding: 12,
+                      borderRadius: 12,
+                      background: 'rgba(2,6,23,0.6)',
+                      border: `1.5px solid ${
+                        sub.status === 'pending'
+                          ? '#f59e0b'
+                          : sub.status === 'approved'
+                            ? '#22c55e'
+                            : '#ef4444'
+                      }66`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 900, flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            fontSize: 10,
+                            background:
+                              sub.status === 'pending'
+                                ? '#f59e0b'
+                                : sub.status === 'approved'
+                                  ? '#22c55e'
+                                  : '#ef4444',
+                            color: '#09090b',
+                          }}
+                        >
+                          {sub.status.toUpperCase()}
+                        </span>
+                        <span
+                          style={{
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            fontSize: 10,
+                            background: sub.paymentStatus === 'paid' ? '#38bdf8' : '#475569',
+                            color: '#09090b',
+                          }}
+                        >
+                          {sub.paymentStatus}
+                        </span>
+                        <span>{sub.brandName}</span>
+                        <span style={{ fontSize: 11, color: '#94a3b8' }}>({sub.slotLabel})</span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 3 }}>
+                        {sub.tagline} · {sub.days}d / ${sub.totalPriceUsd}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                        URL: {sub.url} · Contact: {sub.contact}
+                      </div>
+                    </div>
+
+                    {sub.status === 'pending' && (
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          className="blox-btn"
+                          style={{ padding: '8px 12px', fontSize: 12, background: '#16a34a', color: '#ffffff' }}
+                          onClick={() => handleReview(sub.id, 'approve')}
+                        >
+                          <CheckCircle2 size={14} />
+                          {isKo ? '승인 & 송출' : 'Approve & Go Live'}
+                        </button>
+                        <button
+                          className="blox-btn"
+                          style={{ padding: '8px 10px', fontSize: 12, background: '#dc2626', color: '#ffffff' }}
+                          onClick={() => handleReview(sub.id, 'reject')}
+                        >
+                          <XCircle size={14} />
+                          {isKo ? '반려' : 'Reject'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
