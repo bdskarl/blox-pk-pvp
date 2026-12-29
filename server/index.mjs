@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { URL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { RankingStore } from './store.mjs';
+import { StatsStore } from './statsStore.mjs';
 import {
   AdStore,
   SLOT_PRICING,
@@ -47,6 +48,7 @@ const DIRS = ['left', 'center', 'right'];
 
 const store = new RankingStore();
 const adStore = new AdStore();
+const statsStore = new StatsStore();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -482,6 +484,17 @@ function endMatch(match, winnerSeat, reason = 'normal') {
     match.players[1].shots.filter((x) => x === 'goal').length,
   ];
 
+  statsStore.recordMatchCompleted({
+    p1Name: match.players[0].name,
+    p1Country: match.players[0].country,
+    p2Name: match.players[1].name,
+    p2Country: match.players[1].country,
+    isBot: match.isBotMatch,
+    scoreText: `${scores[0]}:${scores[1]}`,
+    winnerName: winner.name,
+    reason,
+  });
+
   [0, 1].forEach((seat) => {
     const self = match.players[seat];
     if (!self.ws) return;
@@ -729,10 +742,23 @@ const server = http.createServer(async (req, res) => {
           res.end(JSON.stringify({ error: '관리자 키가 올바르지 않습니다.' }));
           return;
         }
+        const onlineUsers = Array.from(clients.values()).map((c) => ({
+          name: c.name,
+          country: c.country || 'KR',
+          inMatch: Boolean(c.matchId),
+        }));
         res.end(JSON.stringify({
           slots: adStore.slots,
           submissions: adStore.submissions,
           summary: adStore.getAnalyticsSummary(),
+          stats: statsStore.getAdminSnapshot({
+            onlineCount: clients.size,
+            activeMatches: activeMatches.size,
+            queued: matchQueue.length,
+            onlineUsers,
+            totalPlayersCount: Object.keys(store.players).length,
+            supabase: getSupabaseStatus(),
+          }),
         }));
         return;
       }
@@ -787,7 +813,7 @@ const server = http.createServer(async (req, res) => {
 // WebSocket Server mounted on /ws
 const wss = new WebSocketServer({ server, path: '/ws' });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   const session = {
     ws,
     name: `STRIKER_${Math.floor(100 + Math.random() * 900)}`,
@@ -797,6 +823,8 @@ wss.on('connection', (ws) => {
     seat: null,
   };
   clients.set(ws, session);
+  const rawIp = req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || '';
+  statsStore.recordVisit(rawIp, clients.size);
   broadcastServerState();
 
   ws.on('message', (raw) => {
@@ -973,6 +1001,7 @@ setInterval(() => {
 Promise.allSettled([
   store.hydrateFromSupabase(),
   adStore.hydrateFromSupabase(),
+  statsStore.hydrateFromSupabase(),
 ]).then(() => {
   broadcastServerState();
 });
