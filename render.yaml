@@ -12,8 +12,14 @@ services:
         value: 0.0.0.0
       - key: ADMIN_KEY
         value: bloxpk-admin
+      - key: SUPPORT_EMAIL
+        value: vanni506@gmail.com
       - key: PAYMENT_PROVIDER
-        value: polar
+        value: paddle
+      - key: PADDLE_API_KEY
+        value: ""
+      - key: PADDLE_CLIENT_TOKEN
+        value: ""
       - key: PAYMENT_CHECKOUT_URL
         value: ""
       - key: PAYMENT_WEBHOOK_SECRET
