@@ -106,6 +106,7 @@ export default function App() {
 
   // Sound & Invite Room helpers
   const [muted, setMuted] = useState(false);
+  const [patternExpanded, setPatternExpanded] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [hostedRoomCode, setHostedRoomCode] = useState<string | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState('');
@@ -710,67 +711,21 @@ export default function App() {
             </div>
           )}
 
-          {/* LEFT PANEL: Opponent Pattern Intel (Mind-Game Core!) */}
-          <div className="blox-panel pattern-panel">
-            <div className="pattern-title">
-              <span>{t.patternTitle}</span>
-              <span style={{ color: '#94a3b8', fontSize: 10 }}>{t.samples(oppStats.total)}</span>
-            </div>
-            <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 8 }}>
-              {playerRole === 'kicker'
-                ? t.oppDiveTendency(opponent.name)
-                : t.oppKickTendency(opponent.name)}
-            </div>
-
-            {(['left', 'center', 'right'] as Direction[]).map((d) => {
-              const pct = oppStats[d];
-              const color = d === 'left' ? '#38bdf8' : d === 'center' ? '#facc15' : '#fb7185';
-              return (
-                <div key={d} className="pattern-bar-row">
-                  <span>{dirArrow(d)} {dirLabels[d]}</span>
-                  <div className="bar-track">
-                    <div className="bar-fill" style={{ width: `${pct}%`, background: color }} />
-                  </div>
-                  <span style={{ textAlign: 'right', color }}>{pct}%</span>
-                </div>
-              );
-            })}
-
-            <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid rgba(148,163,184,0.2)' }}>
-              <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700 }}>{t.recentFive}</div>
-              <div className="recent-chips">
-                {oppStats.recent.length > 0 ? (
-                  oppStats.recent.map((d, i) => (
-                    <span key={i} className="dir-chip">
-                      {dirArrow(d)} {dirLabels[d]}
-                    </span>
-                  ))
-                ) : (
-                  <span style={{ fontSize: 11, color: '#64748b' }}>{t.firstMatchData}</span>
-                )}
-              </div>
-            </div>
-
-            {myStats.total > 0 && (
-              <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid rgba(148,163,184,0.2)', fontSize: 11, color: '#94a3b8' }}>
-                {t.myExposedPattern}: ⬅️{myStats.left}% · ⬆️{myStats.center}% · ➡️{myStats.right}%
-              </div>
-            )}
-          </div>
-
-          {/* RIGHT PANEL: Non-intrusive Sponsor Link Card */}
+          {/* RIGHT PANEL: Compact top-right Sponsor Link Card (clears behind-goal LED boards) */}
           {featuredSponsor && (
             <div className="blox-panel sponsor-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                 <span style={{ fontSize: 10, fontWeight: 900, color: featuredSponsor.accentColor }}>
-                  STADIUM SPONSOR
+                  SPONSOR
                 </span>
                 <span style={{ fontSize: 10, color: '#94a3b8' }}>
-                  노출 {(featuredSponsor.impressions ?? adSummary.totalImpressions).toLocaleString()}
+                  {(featuredSponsor.impressions ?? adSummary.totalImpressions).toLocaleString()} views
                 </span>
               </div>
-              <div style={{ fontSize: 14, fontWeight: 900, marginBottom: 2 }}>{featuredSponsor.brandName}</div>
-              <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 9 }}>{featuredSponsor.tagline}</div>
+              <div style={{ fontSize: 13, fontWeight: 900, marginBottom: 2 }}>{featuredSponsor.brandName}</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 7, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {featuredSponsor.tagline}
+              </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <a
                   href={featuredSponsor.url}
@@ -780,7 +735,7 @@ export default function App() {
                   className="blox-btn"
                   style={{
                     flex: 1,
-                    padding: '6px 8px',
+                    padding: '5px 8px',
                     fontSize: 11,
                     background: featuredSponsor.accentColor,
                     color: '#09090b',
@@ -791,7 +746,7 @@ export default function App() {
                 </a>
                 <button
                   className="blox-btn"
-                  style={{ padding: '6px 8px', fontSize: 11, background: '#334155', color: '#f8fafc' }}
+                  style={{ padding: '5px 8px', fontSize: 11, background: '#334155', color: '#f8fafc' }}
                   onClick={() => setAdModalOpen(true)}
                 >
                   {t.sponsorBook}
@@ -800,8 +755,65 @@ export default function App() {
             </div>
           )}
 
-          {/* BOTTOM DOCK: Taunts + Pure 3-Way Left / Center / Right Buttons */}
+          {/* ULTRA-SLIM PATTERN STRIP: keeps behind-goal LED ad boards 100% unobstructed! */}
           <div className="bottom-dock">
+            <div className="blox-panel pattern-strip" data-testid="pattern-strip">
+              <button
+                type="button"
+                className="pattern-strip-summary"
+                onClick={() => setPatternExpanded((v) => !v)}
+                title={lang === 'ko' ? '상세 패턴 펼치기/접기' : 'Toggle detailed pattern'}
+              >
+                <span className="pattern-strip-label">
+                  🧠 {playerRole === 'kicker' ? (lang === 'ko' ? '상대 수비' : 'Opp Dive') : (lang === 'ko' ? '상대 슛' : 'Opp Kick')}
+                </span>
+                <span className="pattern-strip-pcts">
+                  <span style={{ color: '#38bdf8' }}>⬅️{oppStats.left}%</span>
+                  <span style={{ color: '#facc15' }}>⬆️{oppStats.center}%</span>
+                  <span style={{ color: '#fb7185' }}>➡️{oppStats.right}%</span>
+                </span>
+                {oppStats.recent.length > 0 && (
+                  <span className="pattern-strip-recent">
+                    {oppStats.recent.map((d, i) => (
+                      <span key={i}>{dirArrow(d)}</span>
+                    ))}
+                  </span>
+                )}
+                <span className="pattern-strip-toggle">{patternExpanded ? '▼' : '▲'}</span>
+              </button>
+
+              {patternExpanded && (
+                <div className="pattern-strip-detail">
+                  <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 6, display: 'flex', justifyContent: 'space-between' }}>
+                    <span>
+                      {playerRole === 'kicker'
+                        ? t.oppDiveTendency(opponent.name)
+                        : t.oppKickTendency(opponent.name)}
+                    </span>
+                    <span style={{ color: '#94a3b8' }}>{t.samples(oppStats.total)}</span>
+                  </div>
+                  {(['left', 'center', 'right'] as Direction[]).map((d) => {
+                    const pct = oppStats[d];
+                    const color = d === 'left' ? '#38bdf8' : d === 'center' ? '#facc15' : '#fb7185';
+                    return (
+                      <div key={d} className="pattern-bar-row">
+                        <span>{dirArrow(d)} {dirLabels[d]}</span>
+                        <div className="bar-track">
+                          <div className="bar-fill" style={{ width: `${pct}%`, background: color }} />
+                        </div>
+                        <span style={{ textAlign: 'right', color }}>{pct}%</span>
+                      </div>
+                    );
+                  })}
+                  {myStats.total > 0 && (
+                    <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid rgba(148,163,184,0.2)', fontSize: 11, color: '#94a3b8' }}>
+                      {t.myExposedPattern}: ⬅️{myStats.left}% · ⬆️{myStats.center}% · ➡️{myStats.right}%
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="taunt-bar">
               {taunts.map((item) => (
                 <button
