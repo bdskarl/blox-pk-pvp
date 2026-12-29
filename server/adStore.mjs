@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { loadSupabaseState, saveSupabaseStateNow, scheduleSupabaseSave } from './supabaseDb.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
@@ -280,6 +281,33 @@ export class AdStore {
       );
     } catch (err) {
       console.error('[adStore] save error:', err);
+    }
+    scheduleSupabaseSave('ads', () => ({ slots: this.slots, submissions: this.submissions }));
+  }
+
+  async hydrateFromSupabase() {
+    const remote = await loadSupabaseState('ads');
+    if (remote && Array.isArray(remote.slots) && remote.slots.length === 12 && remote.slots[0]?.tier) {
+      this.slots = remote.slots.map((s) => ({
+        ...HOUSE_ADS[s.id],
+        ...s,
+        pricePerDay: HOUSE_ADS[s.id]?.pricePerDay || '$10/day',
+      }));
+      this.submissions = Array.isArray(remote.submissions) ? remote.submissions : [];
+      this.purgeExpiredSlots();
+      try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(
+          ADS_PATH,
+          JSON.stringify({ slots: this.slots, submissions: this.submissions }, null, 2),
+          'utf-8',
+        );
+      } catch {
+        // ignore local disk write error
+      }
+      console.log(`[supabase] hydrated ${this.slots.length} LED slots & ${this.submissions.length} submissions`);
+    } else {
+      await saveSupabaseStateNow('ads', { slots: this.slots, submissions: this.submissions });
     }
   }
 
