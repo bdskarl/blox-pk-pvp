@@ -18,7 +18,7 @@ declare global {
     Paddle?: {
       Environment?: { set: (env: 'sandbox' | 'production') => void };
       Initialize: (opts: { token: string }) => void;
-      Checkout: { open: (opts: { transactionId: string }) => void };
+      Checkout: { open: (opts: { transactionId: string; customer?: { email: string } }) => void };
     };
   }
 }
@@ -61,6 +61,9 @@ export default function AdStudioModal({
   onBoardsUpdated,
 }: AdStudioModalProps) {
   const isKo = lang === 'ko';
+  const isAdminMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('admin') === '1';
   const [tab, setTab] = useState<'book' | 'analytics' | 'admin'>('book');
 
   const [slotId, setSlotId] = useState('tier2-2');
@@ -104,9 +107,17 @@ export default function AdStudioModal({
       .catch(() => {});
   }, []);
 
-  const [adminKey, setAdminKey] = useState('bloxpk-admin');
+  const [adminKey, setAdminKey] = useState(() => {
+    if (typeof window === 'undefined' || !isAdminMode) return '';
+    try {
+      return window.sessionStorage.getItem('bloxpk_admin_key') || '';
+    } catch {
+      return '';
+    }
+  });
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminAuthed, setAdminAuthed] = useState(false);
   const [submissions, setSubmissions] = useState<AdSubmission[]>([]);
 
   const totalPriceUsd = calcPriceUsd(slotId, days);
@@ -116,15 +127,32 @@ export default function AdStudioModal({
   const tier1 = adBoards.filter((s) => s.tier === 1);
 
   const loadAdminData = async (key = adminKey) => {
+    const trimmed = key.trim();
+    if (!trimmed) {
+      setAdminAuthed(false);
+      setSubmissions([]);
+      return;
+    }
     setAdminLoading(true);
     setAdminError(null);
     try {
-      const resp = await fetch(`/api/admin/ads?adminKey=${encodeURIComponent(key)}`);
+      const resp = await fetch('/api/admin/ads', {
+        headers: { 'X-Admin-Key': trimmed },
+      });
       const data = await resp.json();
       if (!resp.ok) {
+        setAdminAuthed(false);
+        setSubmissions([]);
+        try {
+          window.sessionStorage.removeItem('bloxpk_admin_key');
+        } catch {}
         setAdminError(data.error || 'Admin auth failed');
         return;
       }
+      setAdminAuthed(true);
+      try {
+        window.sessionStorage.setItem('bloxpk_admin_key', trimmed);
+      } catch {}
       setSubmissions(data.submissions || []);
     } catch {
       setAdminError('Network error');
@@ -134,9 +162,11 @@ export default function AdStudioModal({
   };
 
   useEffect(() => {
-    if (tab === 'admin') loadAdminData();
+    if (isAdminMode && tab === 'admin' && adminKey.trim()) {
+      loadAdminData(adminKey);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
+  }, [tab, isAdminMode]);
 
   const handleSubmitAd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,7 +201,10 @@ export default function AdStudioModal({
             window.Paddle.Environment?.set('sandbox');
           }
           window.Paddle.Initialize({ token: paddleConfig.clientToken });
-          window.Paddle.Checkout.open({ transactionId: txnId });
+          window.Paddle.Checkout.open({
+            transactionId: txnId,
+            ...(contact && contact.includes('@') ? { customer: { email: contact.trim() } } : {}),
+          });
         }
 
         setSubmitResult({
@@ -288,7 +321,14 @@ export default function AdStudioModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 14 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: isAdminMode ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)',
+            gap: 8,
+            marginBottom: 14,
+          }}
+        >
           <button
             className="blox-btn"
             style={{ padding: '10px 8px', fontSize: 13, background: tab === 'book' ? '#7c3aed' : '#1e293b', color: '#ffffff' }}
@@ -307,15 +347,17 @@ export default function AdStudioModal({
             <BarChart3 size={15} />
             {isKo ? '성과 리포트' : 'Analytics'}
           </button>
-          <button
-            className="blox-btn"
-            style={{ padding: '10px 8px', fontSize: 13, background: tab === 'admin' ? '#d97706' : '#1e293b', color: '#ffffff' }}
-            onClick={() => setTab('admin')}
-            data-testid="tab-ad-admin"
-          >
-            <ShieldCheck size={15} />
-            {isKo ? '관리자 승인' : 'Admin'} {adSummary.pendingCount > 0 ? `(${adSummary.pendingCount})` : ''}
-          </button>
+          {isAdminMode && (
+            <button
+              className="blox-btn"
+              style={{ padding: '10px 8px', fontSize: 13, background: tab === 'admin' ? '#d97706' : '#1e293b', color: '#ffffff' }}
+              onClick={() => setTab('admin')}
+              data-testid="tab-ad-admin"
+            >
+              <ShieldCheck size={15} />
+              {isKo ? '관리자 승인' : 'Admin'} {adSummary.pendingCount > 0 ? `(${adSummary.pendingCount})` : ''}
+            </button>
+          )}
         </div>
 
         {/* TAB 1: 3-TIER SELF-SERVE BOOKING */}
@@ -471,7 +513,10 @@ export default function AdStudioModal({
                     className="blox-btn"
                     style={{ padding: '9px 14px', background: '#22c55e', color: '#052e16', fontSize: 13 }}
                     onClick={() =>
-                      window.Paddle?.Checkout.open({ transactionId: submitResult.paddleTransactionId! })
+                      window.Paddle?.Checkout.open({
+                        transactionId: submitResult.paddleTransactionId!,
+                        ...(contact && contact.includes('@') ? { customer: { email: contact.trim() } } : {}),
+                      })
                     }
                   >
                     <CreditCard size={14} />
@@ -583,30 +628,34 @@ export default function AdStudioModal({
           </div>
         )}
 
-        {/* TAB 3: ADMIN MODERATION */}
-        {tab === 'admin' && (
+        {/* TAB 3: ADMIN MODERATION (Hidden unless ?admin=1) */}
+        {isAdminMode && tab === 'admin' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                loadAdminData(adminKey);
+              }}
+              style={{ display: 'flex', gap: 8, alignItems: 'center' }}
+            >
               <input
                 className="text-input"
                 type="password"
                 value={adminKey}
                 onChange={(e) => setAdminKey(e.target.value)}
-                placeholder="Admin Key (default: bloxpk-admin)"
+                placeholder={isKo ? '관리자 시크릿 키 입력' : 'Enter Admin Secret Key'}
+                autoComplete="current-password"
                 style={{ flex: 1 }}
               />
               <button
+                type="submit"
                 className="blox-btn"
                 style={{ padding: '10px 14px', background: '#334155', color: '#f8fafc', fontSize: 12 }}
-                onClick={() => loadAdminData(adminKey)}
               >
                 <RefreshCw size={14} />
-                {isKo ? '조회' : 'Load'}
+                {isKo ? '인증 / 조회' : 'Unlock'}
               </button>
-            </div>
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>
-              * Universal MoR Webhook: <code>POST /api/webhooks/payment</code> (Polar.sh / Creem.io / Paddle auto-detected)
-            </div>
+            </form>
 
             {adminError && (
               <div style={{ padding: 10, borderRadius: 10, background: 'rgba(239,68,68,0.2)', color: '#fecaca', fontSize: 12 }}>
@@ -616,6 +665,10 @@ export default function AdStudioModal({
 
             {adminLoading ? (
               <div style={{ textAlign: 'center', padding: 20, color: '#94a3b8', fontSize: 13 }}>Loading...</div>
+            ) : !adminAuthed ? (
+              <div style={{ textAlign: 'center', padding: 24, color: '#94a3b8', fontSize: 13, background: 'rgba(2,6,23,0.45)', borderRadius: 12 }}>
+                {isKo ? '🔒 관리자 시크릿 키를 입력한 뒤 인증 버튼을 눌러주세요.' : '🔒 Enter your Admin Secret Key to unlock moderation.'}
+              </div>
             ) : submissions.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 24, color: '#94a3b8', fontSize: 13, background: 'rgba(2,6,23,0.45)', borderRadius: 12 }}>
                 {isKo ? '대기 중인 광고 신청이 없습니다.' : 'No ad bookings yet.'}
