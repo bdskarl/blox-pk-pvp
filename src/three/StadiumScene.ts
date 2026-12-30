@@ -128,6 +128,7 @@ export class StadiumScene {
   } | null = null;
 
   private netShake = 0;
+  private netMat!: THREE.MeshBasicMaterial;
 
   constructor(container: HTMLElement, initialAds: AdBoardSlot[]) {
     this.container = container;
@@ -296,15 +297,16 @@ export class StadiumScene {
       this.scene.add(backPole);
     });
 
-    // Semi-transparent Goal Net
+    // Semi-transparent Goal Net (fades softly during keeper POV so goalkeeper & dive stay crystal clear)
     const netTex = createGoalNetTexture();
-    const netMat = new THREE.MeshBasicMaterial({
+    this.netMat = new THREE.MeshBasicMaterial({
       map: netTex,
       transparent: true,
       opacity: 0.78,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+    const netMat = this.netMat;
 
     this.netBackMesh = new THREE.Mesh(new THREE.PlaneGeometry(goalW, goalH), netMat);
     this.netBackMesh.position.set(0, goalH / 2, goalZ - goalD);
@@ -405,10 +407,10 @@ export class StadiumScene {
       this.camTargetLook.set(0, 2.55, -13.5);
       this.camTargetFov = 54;
     } else {
-      // Wide completely-unobstructed Keeper POV: above goal line (z=-10.85, y=3.25), zero crossbar/net/head blocking!
-      this.camTargetPos.set(0, 3.25, -10.85);
-      this.camTargetLook.set(0, 0.95, 1.2);
-      this.camTargetFov = 68;
+      // FIFA-style over-the-shoulder Keeper POV (below y=2.6 crossbar, slight x offset so BOTH goalkeeper & kicker are 100% visible!)
+      this.camTargetPos.set(1.05, 2.52, -13.95);
+      this.camTargetLook.set(-0.25, 1.25, -2.5);
+      this.camTargetFov = 64;
     }
     if (snap) {
       this.camera.position.copy(this.camTargetPos);
@@ -530,9 +532,16 @@ export class StadiumScene {
         this.camTargetPos.set(0, 2.75, 4.4);
         this.camTargetLook.set(this.ball.position.x * 0.45, 1.45, -11.5);
       } else {
-        this.camTargetPos.set(0, 3.1, -10.85);
-        this.camTargetLook.set(this.ball.position.x * 0.45, 0.95, Math.min(1.2, this.ball.position.z));
+        // Behind-the-goal broadcast save cam (below crossbar!) so goalkeeper dive & ball impact are 100% unobstructed!
+        this.camTargetPos.set(0, 2.22, -14.25);
+        this.camTargetLook.set(this.ball.position.x * 0.35, 1.15, -6.5);
       }
+    }
+
+    // Smoothly fade goal net when looking from behind the goal in keeper POV
+    if (this.netMat) {
+      const targetNetOpacity = this.currentViewRole === 'keeper' ? 0.08 : 0.78;
+      this.netMat.opacity = THREE.MathUtils.lerp(this.netMat.opacity, targetNetOpacity, Math.min(1, dt * 6));
     }
 
     // Ball ground shadow follows ball
