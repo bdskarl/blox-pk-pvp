@@ -177,12 +177,20 @@ function createParticipant(session, isBot = false, botData = null) {
       streak: botData.streak,
       motto: botData.motto,
       jerseyColor: botData.jerseyColor,
+      jerseyNumber: botData.jerseyNumber || '7',
+      lang: 'en',
       shots: [],
       pick: null,
       locked: false,
     };
   }
-  const profile = store.getOrCreatePlayer(session.name, session.motto, session.country);
+  const profile = store.getOrCreatePlayer(
+    session.name,
+    session.motto,
+    session.country,
+    session.jerseyColor,
+    session.jerseyNumber,
+  );
   return {
     ws: session.ws,
     isBot: false,
@@ -192,7 +200,9 @@ function createParticipant(session, isBot = false, botData = null) {
     elo: profile.elo,
     streak: profile.streak,
     motto: profile.motto,
-    jerseyColor: profile.jerseyColor,
+    jerseyColor: profile.jerseyColor || '#2563eb',
+    jerseyNumber: profile.jerseyNumber || '10',
+    lang: session.lang || 'en',
     shots: [],
     pick: null,
     locked: false,
@@ -263,6 +273,7 @@ function startMatch(sessionA, sessionB, isBotMatch = false, roomCode = null) {
         elo: self.elo,
         streak: self.streak,
         jerseyColor: self.jerseyColor,
+        jerseyNumber: self.jerseyNumber || '10',
         kickHistory: selfHist.kickHistory,
         keepHistory: selfHist.keepHistory,
       },
@@ -273,6 +284,7 @@ function startMatch(sessionA, sessionB, isBotMatch = false, roomCode = null) {
         streak: opp.streak,
         motto: opp.motto,
         jerseyColor: opp.jerseyColor,
+        jerseyNumber: opp.jerseyNumber || '7',
         isBot: opp.isBot,
         kickHistory: oppHist.kickHistory,
         keepHistory: oppHist.keepHistory,
@@ -337,7 +349,9 @@ function beginTurn(match, isFirstTurn = false) {
 
     const tauntT = setTimeout(() => {
       if (match.phase !== 'choosing') return;
-      send(human.ws, 'opponent_taunt', { text: getBotTaunt(botRole) });
+      const humanSess = human.ws ? clients.get(human.ws) : null;
+      const humanLang = humanSess?.lang || human.lang || 'en';
+      send(human.ws, 'opponent_taunt', { text: getBotTaunt(botRole, undefined, humanLang) });
     }, 1800 + Math.random() * 2500);
     match.botTimers.push(tauntT);
 
@@ -821,6 +835,9 @@ wss.on('connection', (ws, req) => {
     name: `STRIKER_${Math.floor(100 + Math.random() * 900)}`,
     country: 'KR',
     motto: 'Mind game champion',
+    jerseyColor: '#2563eb',
+    jerseyNumber: '10',
+    lang: 'en',
     matchId: null,
     seat: null,
   };
@@ -828,6 +845,22 @@ wss.on('connection', (ws, req) => {
   const rawIp = req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || '';
   statsStore.recordVisit(rawIp, clients.size);
   broadcastServerState();
+
+  const applySessionIdentity = (msg) => {
+    if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
+    if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
+    if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
+    if (typeof msg.jerseyColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(msg.jerseyColor.trim())) {
+      session.jerseyColor = msg.jerseyColor.trim();
+    }
+    if (msg.jerseyNumber !== undefined && msg.jerseyNumber !== null) {
+      const digits = String(msg.jerseyNumber).replace(/[^0-9]/g, '').slice(0, 2);
+      if (digits.length > 0) session.jerseyNumber = digits;
+    }
+    if (msg.lang === 'en' || msg.lang === 'vi' || msg.lang === 'ko') {
+      session.lang = msg.lang;
+    }
+  };
 
   ws.on('message', (raw) => {
     let msg;
@@ -840,19 +873,21 @@ wss.on('connection', (ws, req) => {
     const type = msg.type;
 
     if (type === 'hello') {
-      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
-      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
-      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
-      const profile = store.getOrCreatePlayer(session.name, session.motto, session.country);
+      applySessionIdentity(msg);
+      const profile = store.getOrCreatePlayer(
+        session.name,
+        session.motto,
+        session.country,
+        session.jerseyColor,
+        session.jerseyNumber,
+      );
       send(ws, 'profile_sync', { profile });
       broadcastServerState();
       return;
     }
 
     if (type === 'quick_match') {
-      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
-      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
-      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
+      applySessionIdentity(msg);
       handlePlayerLeaveMatch(ws);
       removeFromQueue(ws);
       removeHostedRooms(ws);
@@ -862,8 +897,8 @@ wss.on('connection', (ws, req) => {
         clearTimeout(waiting.timer);
         const oppSession = clients.get(waiting.ws);
         if (oppSession && waiting.ws.readyState === 1 && waiting.ws !== ws) {
-          send(waiting.ws, 'match_status', { status: 'found', message: `실시간 PvP 매칭 완료! vs ${session.name}` });
-          send(ws, 'match_status', { status: 'found', message: `실시간 PvP 매칭 완료! vs ${oppSession.name}` });
+          send(waiting.ws, 'match_status', { status: 'found', opponentName: session.name, message: `Live PvP matched! vs ${session.name}` });
+          send(ws, 'match_status', { status: 'found', opponentName: oppSession.name, message: `Live PvP matched! vs ${oppSession.name}` });
           setTimeout(() => startMatch(oppSession, session, false, null), 600);
           return;
         }
@@ -871,12 +906,12 @@ wss.on('connection', (ws, req) => {
 
       send(ws, 'match_status', {
         status: 'searching',
-        message: '실시간 PvP 상대 탐색 중... (3.5초 내 미매칭 시 패턴 AI 자동 매칭)',
+        message: 'Searching for live PvP opponent... (Smart AI in 3.5s)',
       });
       const timer = setTimeout(() => {
         removeFromQueue(ws);
         if (ws.readyState !== 1 || session.matchId) return;
-        send(ws, 'match_status', { status: 'bot_fallback', message: '스마트 패턴 상대 매칭 완료! 경기장 입장 중...' });
+        send(ws, 'match_status', { status: 'bot_fallback', message: 'Smart pattern AI opponent found! Entering stadium...' });
         setTimeout(() => {
           if (ws.readyState === 1 && !session.matchId) {
             startMatch(session, null, true, null);
@@ -891,14 +926,12 @@ wss.on('connection', (ws, req) => {
     if (type === 'cancel_match') {
       removeFromQueue(ws);
       removeHostedRooms(ws);
-      send(ws, 'match_status', { status: 'cancelled', message: '매칭 취소됨' });
+      send(ws, 'match_status', { status: 'cancelled', message: 'Matchmaking cancelled' });
       return;
     }
 
     if (type === 'create_room') {
-      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
-      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
-      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
+      applySessionIdentity(msg);
       handlePlayerLeaveMatch(ws);
       removeFromQueue(ws);
       removeHostedRooms(ws);
@@ -910,28 +943,26 @@ wss.on('connection', (ws, req) => {
     }
 
     if (type === 'join_room') {
-      if (msg.name) session.name = String(msg.name).trim().slice(0, 14) || session.name;
-      if (msg.motto) session.motto = String(msg.motto).trim().slice(0, 22) || session.motto;
-      if (msg.country) session.country = String(msg.country).trim().toUpperCase().slice(0, 2) || session.country;
+      applySessionIdentity(msg);
       const code = String(msg.code || '').trim().toUpperCase();
       const room = inviteRooms.get(code);
       if (!room || room.hostWs.readyState !== 1) {
         inviteRooms.delete(code);
-        send(ws, 'room_error', { message: `방 코드(${code})를 찾을 수 없거나 이미 종료되었습니다.` });
+        send(ws, 'room_error', { errorCode: 'not_found', roomCode: code, message: `Room [${code}] not found or already closed.` });
         return;
       }
       if (room.hostWs === ws) {
-        send(ws, 'room_error', { message: '본인이 만든 방에는 다른 브라우저나 친구 링크로 접속하세요.' });
+        send(ws, 'room_error', { errorCode: 'self_join', roomCode: code, message: 'Open the invite link in another browser or send it to a friend.' });
         return;
       }
       inviteRooms.delete(code);
       const hostSession = clients.get(room.hostWs);
       if (!hostSession) {
-        send(ws, 'room_error', { message: '방장이 연결을 종료했습니다.' });
+        send(ws, 'room_error', { errorCode: 'host_left', roomCode: code, message: 'The room host disconnected.' });
         return;
       }
-      send(room.hostWs, 'match_status', { status: 'found', message: `친구(${session.name}) 입장! 대전 시작!` });
-      send(ws, 'match_status', { status: 'found', message: `${hostSession.name}의 방 입장! 대전 시작!` });
+      send(room.hostWs, 'match_status', { status: 'found', opponentName: session.name, message: `Friend (${session.name}) joined! Match starting!` });
+      send(ws, 'match_status', { status: 'found', opponentName: hostSession.name, message: `Joined ${hostSession.name}'s room! Match starting!` });
       setTimeout(() => startMatch(hostSession, session, false, code), 500);
       return;
     }
@@ -970,7 +1001,7 @@ wss.on('connection', (ws, req) => {
         const botRole = kickerSeat === 1 ? 'kicker' : 'keeper';
         const t = setTimeout(() => {
           if (match.phase === 'choosing') {
-            send(ws, 'opponent_taunt', { text: getBotTaunt(botRole, text) });
+            send(ws, 'opponent_taunt', { text: getBotTaunt(botRole, text, session.lang || 'en') });
           }
         }, 700);
         match.botTimers.push(t);
