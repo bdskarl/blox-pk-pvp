@@ -7,6 +7,7 @@ const BOT_POOL = [
     elo: 1495,
     streak: 3,
     jerseyColor: '#ef4444',
+    jerseyNumber: '7',
     motto: 'SIUUU! Right corner!',
     persona: 'right_lover',
   },
@@ -16,6 +17,7 @@ const BOT_POOL = [
     elo: 1565,
     streak: 5,
     jerseyColor: '#0ea5e9',
+    jerseyNumber: '99',
     motto: 'Top left every time',
     persona: 'left_sniper',
   },
@@ -25,6 +27,7 @@ const BOT_POOL = [
     elo: 1625,
     streak: 4,
     jerseyColor: '#9333ea',
+    jerseyNumber: '10',
     motto: 'Ice cold down the middle',
     persona: 'center_bold',
   },
@@ -34,6 +37,7 @@ const BOT_POOL = [
     elo: 1705,
     streak: 6,
     jerseyColor: '#10b981',
+    jerseyNumber: '8',
     motto: 'Already read your pattern',
     persona: 'mind_counter',
   },
@@ -103,28 +107,74 @@ export function pickBotWorldMove(bot, botRole, humanHistoryOppositeRole) {
   return pickWeighted(weights);
 }
 
-export function getBotTaunt(botRole, replyToText) {
-  if (replyToText) {
-    const replies = [
+const BOT_TAUNTS = {
+  en: {
+    replies: [
+      'Total bluff 😏',
+      'Really going there? Good luck 👀',
+      'Mind games already? 🤔',
+      'Read your pattern completely 🧠',
+    ],
+    kicker: [
+      'Top corner incoming ⚽',
+      'Panenka down the middle...? 🤔',
+      'Left side looks wide open 👀',
+      'Try stopping this one 😏',
+    ],
+    keeper: [
+      'Your eyes say right corner 🧤',
+      'Go middle and I catch it 🔥',
+      'I know your next pick 🧠',
+      'Take your best shot! 💪',
+    ],
+  },
+  vi: {
+    replies: [
+      'Lừa tình thôi đúng không 😏',
+      'Thật không đó? Coi chừng hớ 👀',
+      'Bắt đầu đấu tâm lý rồi à 🤔',
+      'Đọc vị hết rồi nhé 🧠',
+    ],
+    kicker: [
+      'Đóng góc chết luôn nhé ⚽',
+      'Sút Panenka vào giữa nhỉ...? 🤔',
+      'Góc trái trống quá kìa 👀',
+      'Bắt nổi quả này không 😏',
+    ],
+    keeper: [
+      'Nhìn mắt là biết sút góc phải 🧤',
+      'Đóng giữa là ôm gọn luôn 🔥',
+      'Biết thừa bạn định sút đâu rồi 🧠',
+      'Sút mạnh lên xem nào! 💪',
+    ],
+  },
+  ko: {
+    replies: [
       '그거 완전 블러핑이네 😏',
       '진짜 거기? 후회할 텐데 ㅋ',
       '심리전 들어오네 👀',
       '아~ 패턴 딱 읽혔다 🧠',
-    ];
-    return replies[Math.floor(Math.random() * replies.length)];
+    ],
+    kicker: [
+      '구석으로 꽂아줄게 ⚽',
+      '이번엔 가운데 갈까...? 🤔',
+      '왼쪽 비어보이는데 👀',
+      '막을 수 있으면 막아봐 😏',
+    ],
+    keeper: [
+      '니 눈빛 보니까 오른쪽이다 🧤',
+      '가운데 차면 바로 잡음 ㅋ',
+      '어디로 찰지 다 안다 🧠',
+      '자신 있으면 차봐 🔥',
+    ],
+  },
+};
+
+export function getBotTaunt(botRole, replyToText, lang = 'en') {
+  const pack = BOT_TAUNTS[lang] || BOT_TAUNTS.en;
+  if (replyToText) {
+    return pack.replies[Math.floor(Math.random() * pack.replies.length)];
   }
-  const kickerLines = [
-    '구석으로 꽂아줄게 ⚽',
-    '이번엔 가운데 갈까...? 🤔',
-    '왼쪽 비어보이는데 👀',
-    '막을 수 있으면 막아봐 😏',
-  ];
-  const keeperLines = [
-    '니 눈빛 보니까 오른쪽이다 🧤',
-    '가운데 차면 바로 잡음 ㅋ',
-    '어디로 찰지 다 안다 🧠',
-    '자신 있으면 차봐 🔥',
-  ];
-  const pool = botRole === 'kicker' ? kickerLines : keeperLines;
+  const pool = botRole === 'kicker' ? pack.kicker : pack.keeper;
   return pool[Math.floor(Math.random() * pool.length)];
 }
