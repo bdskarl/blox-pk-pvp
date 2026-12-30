@@ -9,6 +9,7 @@ export interface ServerProfile {
   losses: number;
   motto: string;
   jerseyColor: string;
+  jerseyNumber?: string;
   kickHistory: Direction[];
   keepHistory: Direction[];
 }
@@ -20,6 +21,7 @@ export interface ServerOpponent {
   streak: number;
   motto: string;
   jerseyColor: string;
+  jerseyNumber?: string;
   isBot: boolean;
   kickHistory: Direction[];
   keepHistory: Direction[];
@@ -37,9 +39,9 @@ export type ServerEvent =
       adSummary?: AdAnalyticsSummary;
     }
   | { type: 'profile_sync'; profile: ServerProfile }
-  | { type: 'match_status'; status: string; message: string }
+  | { type: 'match_status'; status: string; message: string; opponentName?: string }
   | { type: 'room_created'; code: string }
-  | { type: 'room_error'; message: string }
+  | { type: 'room_error'; message: string; errorCode?: string; roomCode?: string }
   | {
       type: 'match_start';
       matchId: string;
@@ -164,24 +166,53 @@ export class PvpClient {
     }
   }
 
-  public hello(name: string, motto: string, country: string) {
-    this.sendRaw({ type: 'hello', name, motto, country });
+  public hello(
+    name: string,
+    motto: string,
+    country: string,
+    jerseyColor?: string,
+    jerseyNumber?: string,
+    lang?: string,
+  ) {
+    this.sendRaw({ type: 'hello', name, motto, country, jerseyColor, jerseyNumber, lang });
   }
 
-  public quickMatch(name: string, motto: string, country: string) {
-    this.sendRaw({ type: 'quick_match', name, motto, country });
+  public quickMatch(
+    name: string,
+    motto: string,
+    country: string,
+    jerseyColor?: string,
+    jerseyNumber?: string,
+    lang?: string,
+  ) {
+    this.sendRaw({ type: 'quick_match', name, motto, country, jerseyColor, jerseyNumber, lang });
   }
 
   public cancelMatch() {
     this.sendRaw({ type: 'cancel_match' });
   }
 
-  public createRoom(name: string, motto: string, country: string) {
-    this.sendRaw({ type: 'create_room', name, motto, country });
+  public createRoom(
+    name: string,
+    motto: string,
+    country: string,
+    jerseyColor?: string,
+    jerseyNumber?: string,
+    lang?: string,
+  ) {
+    this.sendRaw({ type: 'create_room', name, motto, country, jerseyColor, jerseyNumber, lang });
   }
 
-  public joinRoom(code: string, name: string, motto: string, country: string) {
-    this.sendRaw({ type: 'join_room', code, name, motto, country });
+  public joinRoom(
+    code: string,
+    name: string,
+    motto: string,
+    country: string,
+    jerseyColor?: string,
+    jerseyNumber?: string,
+    lang?: string,
+  ) {
+    this.sendRaw({ type: 'join_room', code, name, motto, country, jerseyColor, jerseyNumber, lang });
   }
 
   public sendPick(direction: Direction, lock: boolean) {
