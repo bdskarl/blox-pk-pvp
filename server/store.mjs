@@ -101,6 +101,16 @@ function sanitizeName(raw) {
   return cleaned || `PLAYER_${Math.floor(100 + Math.random() * 900)}`;
 }
 
+function sanitizeJerseyColor(raw) {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim() : null;
+}
+
+function sanitizeJerseyNumber(raw) {
+  if (raw === undefined || raw === null) return null;
+  const digits = String(raw).replace(/[^0-9]/g, '').slice(0, 2);
+  return digits.length > 0 ? digits : null;
+}
+
 export class RankingStore {
   constructor() {
     this.players = {};
@@ -157,16 +167,18 @@ export class RankingStore {
     }
   }
 
-  getOrCreatePlayer(rawName, motto, country) {
+  getOrCreatePlayer(rawName, motto, country, jerseyColor, jerseyNumber) {
     const name = sanitizeName(rawName);
     const key = name.toLowerCase();
     const today = todayKey();
     const cleanCountry = typeof country === 'string' && /^[A-Z]{2}$/.test(country.trim().toUpperCase())
       ? country.trim().toUpperCase()
       : null;
+    const cleanColor = sanitizeJerseyColor(jerseyColor);
+    const cleanNumber = sanitizeJerseyNumber(jerseyNumber);
     let p = this.players[key];
     if (!p) {
-      const color = JERSEY_PALETTE[Object.keys(this.players).length % JERSEY_PALETTE.length];
+      const color = cleanColor || JERSEY_PALETTE[Object.keys(this.players).length % JERSEY_PALETTE.length];
       p = {
         name,
         country: cleanCountry || 'KR',
@@ -180,23 +192,30 @@ export class RankingStore {
         dailyDate: today,
         motto: (motto || 'Mind game champion').trim().slice(0, 22),
         jerseyColor: color,
+        jerseyNumber: cleanNumber || '10',
         kickHistory: [],
         keepHistory: [],
       };
       this.players[key] = p;
       this.save();
     } else {
+      let changed = false;
       p.name = name;
-      if (cleanCountry) p.country = cleanCountry;
+      if (cleanCountry && p.country !== cleanCountry) { p.country = cleanCountry; changed = true; }
       else if (!p.country) p.country = 'KR';
-      if (motto && motto.trim()) {
+      if (cleanColor && p.jerseyColor !== cleanColor) { p.jerseyColor = cleanColor; changed = true; }
+      if (cleanNumber && p.jerseyNumber !== cleanNumber) { p.jerseyNumber = cleanNumber; changed = true; }
+      else if (!p.jerseyNumber) p.jerseyNumber = '10';
+      if (motto && motto.trim() && p.motto !== motto.trim().slice(0, 22)) {
         p.motto = motto.trim().slice(0, 22);
+        changed = true;
       }
       if (p.dailyDate !== today) {
         p.dailyDate = today;
         p.dailyWins = 0;
         p.dailyElo = p.elo;
       }
+      if (changed) this.save();
     }
     return p;
   }
