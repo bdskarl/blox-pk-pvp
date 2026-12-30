@@ -109,40 +109,53 @@ function createFaceTexture(expression: 'focused' | 'happy' | 'shock'): THREE.Can
   return tex;
 }
 
+function isLightColor(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.68;
+}
+
 function createJerseyTexture(color: string, number: string, isBack: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
+  const lightBg = isLightColor(color);
+  const numFill = lightBg ? '#0f172a' : '#ffffff';
+  const numStroke = lightBg ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.48)';
 
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, 256, 256);
 
   // Sporty vertical stripes
-  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillStyle = lightBg ? 'rgba(15,23,42,0.09)' : 'rgba(255,255,255,0.14)';
   ctx.fillRect(36, 0, 26, 256);
   ctx.fillRect(194, 0, 26, 256);
 
   // Collar trim
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = lightBg ? '#0f172a' : '#ffffff';
   ctx.fillRect(0, 0, 256, 18);
 
   if (isBack) {
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = numFill;
     ctx.font = '900 128px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.strokeStyle = numStroke;
     ctx.lineWidth = 10;
     ctx.strokeText(number, 128, 142);
     ctx.fillText(number, 128, 142);
   } else {
     // Chest badge
-    ctx.fillStyle = '#facc15';
+    ctx.fillStyle = lightBg ? '#2563eb' : '#facc15';
     ctx.beginPath();
     ctx.arc(178, 76, 20, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = numFill;
     ctx.font = '900 54px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -166,6 +179,7 @@ export class RobloxCharacter {
   private headFrontMat: THREE.MeshStandardMaterial;
   private faceTextures: Record<'focused' | 'happy' | 'shock', THREE.CanvasTexture>;
   private torsoMesh: THREE.Mesh;
+  private jerseyMat!: THREE.MeshStandardMaterial;
 
   private state: CharacterAnimState = 'idle';
   private animTime = 0;
@@ -185,6 +199,7 @@ export class RobloxCharacter {
       roughness: 0.5,
     });
     const jerseyMat = new THREE.MeshStandardMaterial({ color: config.jerseyColor, roughness: 0.5 });
+    this.jerseyMat = jerseyMat;
     const shortsMat = new THREE.MeshStandardMaterial({ color: config.shortsColor, roughness: 0.6 });
     const shoeMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.4 });
     const gloveMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.45 });
@@ -299,8 +314,12 @@ export class RobloxCharacter {
   }
 
   public updateAppearance(jerseyColor: string, number: string) {
-    const frontTex = createJerseyTexture(jerseyColor, number, false);
-    const backTex = createJerseyTexture(jerseyColor, number, true);
+    const cleanNum = String(number ?? '10').replace(/[^0-9]/g, '').slice(0, 2) || '10';
+    const frontTex = createJerseyTexture(jerseyColor, cleanNum, false);
+    const backTex = createJerseyTexture(jerseyColor, cleanNum, true);
+    if (this.jerseyMat) {
+      this.jerseyMat.color.set(jerseyColor);
+    }
     const mats = this.torsoMesh.material as THREE.MeshStandardMaterial[];
     mats[0].color.set(jerseyColor);
     mats[1].color.set(jerseyColor);
