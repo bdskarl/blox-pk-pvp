@@ -404,15 +404,26 @@ export class StadiumScene {
     });
   }
 
+  private isPortraitViewport(): boolean {
+    return this.camera.aspect < 1.0;
+  }
+
   public setViewRole(role: TurnRole, snap = false) {
     this.currentViewRole = role;
+    const portrait = this.isPortraitViewport();
     if (role === 'kicker') {
       // Wide dramatic angle showing kicker, ball, goal, and ALL 3 tiers (13 LED ad boards) behind the goal!
-      this.camTargetPos.set(0.65, 3.65, 8.2);
+      this.camTargetPos.set(0.65, 3.65, portrait ? 9.2 : 8.2);
       this.camTargetLook.set(0, 2.55, -13.5);
-      this.camTargetFov = 54;
+      this.camTargetFov = portrait ? 64 : 54;
+    } else if (portrait) {
+      // Portrait mobile Keeper POV: higher FOV + lower lookAt.y lifts the goalkeeper ABOVE the mobile bottom HUD,
+      // while slight x offset keeps BOTH goalkeeper & kicker clearly framed inside the narrow portrait width!
+      this.camTargetPos.set(0.55, 2.38, -14.42);
+      this.camTargetLook.set(-0.14, 0.72, -3.6);
+      this.camTargetFov = 82;
     } else {
-      // FIFA-style over-the-shoulder Keeper POV (below y=2.6 crossbar, slight x offset so BOTH goalkeeper & kicker are 100% visible!)
+      // Desktop landscape FIFA-style over-the-shoulder Keeper POV (below y=2.6 crossbar!)
       this.camTargetPos.set(1.05, 2.52, -13.95);
       this.camTargetLook.set(-0.25, 1.25, -2.5);
       this.camTargetFov = 64;
@@ -465,6 +476,9 @@ export class StadiumScene {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (!this.playback) {
+      this.setViewRole(this.currentViewRole, false);
+    }
   };
 
   private animate = () => {
@@ -533,13 +547,28 @@ export class StadiumScene {
       }
 
       // Dramatic camera push-in during shot
+      const portrait = this.isPortraitViewport();
       if (this.currentViewRole === 'kicker') {
-        this.camTargetPos.set(0, 2.75, 4.4);
+        this.camTargetPos.set(0, 2.75, portrait ? 5.8 : 4.4);
         this.camTargetLook.set(this.ball.position.x * 0.45, 1.45, -11.5);
+        this.camTargetFov = portrait ? 64 : 54;
+      } else if (portrait) {
+        // Portrait mobile save cam: ultra-wide FOV + strong dive tracking so entire diving goalkeeper & gloves stay 100% in frame!
+        const keeperDiveX =
+          this.playback.req.keeperWorldDir === 'left'
+            ? -2.4
+            : this.playback.req.keeperWorldDir === 'right'
+              ? 2.4
+              : 0;
+        const focusX = keeperDiveX * 0.72 + this.ball.position.x * 0.28;
+        this.camTargetPos.set(-keeperDiveX * 0.28, 2.38, -14.55);
+        this.camTargetLook.set(focusX, 1.08, -8.2);
+        this.camTargetFov = 90;
       } else {
         // Behind-the-goal broadcast save cam (below crossbar!) so goalkeeper dive & ball impact are 100% unobstructed!
         this.camTargetPos.set(0, 2.22, -14.25);
         this.camTargetLook.set(this.ball.position.x * 0.35, 1.15, -6.5);
+        this.camTargetFov = 64;
       }
     }
 
