@@ -387,9 +387,14 @@ export class StadiumScene {
     this.adBoards.updateSlots(slots);
   }
 
-  public setTeamColors(kickerColor: string, keeperColor: string) {
-    this.kicker.updateAppearance(kickerColor, '10');
-    this.keeper.updateAppearance(keeperColor, '1');
+  public setTeamColors(
+    kickerColor: string,
+    keeperColor: string,
+    kickerNumber = '10',
+    keeperNumber = '1',
+  ) {
+    this.kicker.updateAppearance(kickerColor, kickerNumber);
+    this.keeper.updateAppearance(keeperColor, keeperNumber);
   }
 
   public setSelectedZone(worldDir: Direction | null) {
