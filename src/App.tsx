@@ -97,6 +97,37 @@ function getInitialCountry(): string {
   return 'US';
 }
 
+const JERSEY_PRESETS = [
+  '#2563eb', // Blue
+  '#ef4444', // Red
+  '#10b981', // Green
+  '#eab308', // Gold
+  '#9333ea', // Purple
+  '#f97316', // Orange
+  '#0f172a', // Black
+  '#f8fafc', // White
+];
+
+function getInitialJerseyColor(): string {
+  try {
+    const saved = localStorage.getItem('bloxpk_jersey_color');
+    if (saved && /^#[0-9a-fA-F]{6}$/.test(saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return '#2563eb';
+}
+
+function getInitialJerseyNumber(): string {
+  try {
+    const saved = localStorage.getItem('bloxpk_jersey_number');
+    if (saved && /^[0-9]{1,2}$/.test(saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return '10';
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<StadiumScene | null>(null);
@@ -116,6 +147,8 @@ export default function App() {
   const [playerName, setPlayerName] = useState<string>(getInitialNickname);
   const [playerCountry, setPlayerCountry] = useState<string>(getInitialCountry);
   const [playerMotto, setPlayerMotto] = useState('Mind game champion');
+  const [playerJerseyColor, setPlayerJerseyColor] = useState<string>(getInitialJerseyColor);
+  const [playerJerseyNumber, setPlayerJerseyNumber] = useState<string>(getInitialJerseyNumber);
   const [playerElo, setPlayerElo] = useState(1500);
   const [playerStreak, setPlayerStreak] = useState(0);
   const [rankingTab, setRankingTab] = useState<'all' | 'daily'>('all');
@@ -181,12 +214,18 @@ export default function App() {
   const [finalScores, setFinalScores] = useState<{ you: number; opp: number }>({ you: 0, opp: 0 });
 
   // Refs for fresh state inside WS event listener
+  const langRef = useRef<Lang>(lang);
+  langRef.current = lang;
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
   const playerCountryRef = useRef(playerCountry);
   playerCountryRef.current = playerCountry;
   const playerMottoRef = useRef(playerMotto);
   playerMottoRef.current = playerMotto;
+  const playerJerseyColorRef = useRef(playerJerseyColor);
+  playerJerseyColorRef.current = playerJerseyColor;
+  const playerJerseyNumberRef = useRef(playerJerseyNumber);
+  playerJerseyNumberRef.current = playerJerseyNumber;
   const opponentRef = useRef(opponent);
   opponentRef.current = opponent;
   const selectedDirRef = useRef<Direction | null>(null);
@@ -195,15 +234,29 @@ export default function App() {
 
   const isSuddenDeath = roundNumber > BASE_ROUNDS;
 
-  // Save nickname & country locally
+  // Save nickname, country & custom uniform locally
   useEffect(() => {
     try {
       if (playerName.trim()) localStorage.setItem('bloxpk_name', playerName.trim());
       localStorage.setItem('bloxpk_country', playerCountry);
+      localStorage.setItem('bloxpk_jersey_color', playerJerseyColor);
+      if (playerJerseyNumber) localStorage.setItem('bloxpk_jersey_number', playerJerseyNumber);
     } catch {
       // ignore
     }
-  }, [playerName, playerCountry]);
+  }, [playerName, playerCountry, playerJerseyColor, playerJerseyNumber]);
+
+  // Live 3D uniform preview in lobby whenever user changes jersey color or number
+  useEffect(() => {
+    if (phase === 'lobby') {
+      sceneRef.current?.setTeamColors(
+        playerJerseyColor,
+        opponentRef.current.jerseyColor || '#ef4444',
+        playerJerseyNumber || '10',
+        opponentRef.current.jerseyNumber || '1',
+      );
+    }
+  }, [phase, playerJerseyColor, playerJerseyNumber]);
 
   // Detect ?room=XXXXX invite query parameter on load
   useEffect(() => {
@@ -256,8 +309,8 @@ export default function App() {
               slot.isChampionSlot
                 ? {
                     ...slot,
-                    brandName: `👑 1위: ${ev.champion.name}`,
-                    tagline: `${ev.champion.streak}연승 · "${ev.champion.motto}"`,
+                    brandName: `👑 #1: ${ev.champion.name}`,
+                    tagline: `${ev.champion.streak} Win Streak · "${ev.champion.motto}"`,
                   }
                 : slot,
             ),
@@ -278,26 +331,35 @@ export default function App() {
       }
 
       if (ev.type === 'match_status') {
+        const curT = UI_TEXT[langRef.current];
         if (ev.status === 'cancelled') {
           setHostedRoomCode(null);
           setPhase('lobby');
         } else {
-          setMatchStatusText(ev.message);
+          if (ev.status === 'searching') setMatchStatusText(curT.searchingStatus);
+          else if (ev.status === 'bot_fallback') setMatchStatusText(curT.botFallbackStatus);
+          else if (ev.status === 'found' && ev.opponentName) setMatchStatusText(curT.foundStatus(ev.opponentName));
+          else setMatchStatusText(ev.message);
           setPhase('matching');
         }
         return;
       }
 
       if (ev.type === 'room_created') {
+        const curT = UI_TEXT[langRef.current];
         setRoomError(null);
         setHostedRoomCode(ev.code);
-        setMatchStatusText(`친구 초대 방 [${ev.code}] 생성 완료! 링크를 공유해 기다리는 중...`);
+        setMatchStatusText(curT.roomCreatedStatus(ev.code));
         setPhase('matching');
         return;
       }
 
       if (ev.type === 'room_error') {
-        setRoomError(ev.message);
+        const curT = UI_TEXT[langRef.current];
+        if (ev.errorCode === 'not_found') setRoomError(curT.roomNotFoundErr(ev.roomCode || ''));
+        else if (ev.errorCode === 'self_join') setRoomError(curT.roomSelfErr);
+        else if (ev.errorCode === 'host_left') setRoomError(curT.roomHostLeftErr);
+        else setRoomError(ev.message);
         setHostedRoomCode(null);
         setPhase('lobby');
         return;
@@ -325,10 +387,14 @@ export default function App() {
         setWinner(null);
         setMatchEndReason(undefined);
 
+        const myColor = ev.yourProfile.jerseyColor || playerJerseyColorRef.current || '#2563eb';
+        const myNum = ev.yourProfile.jerseyNumber || playerJerseyNumberRef.current || '10';
+        const oppColor = ev.opponent.jerseyColor || '#ef4444';
+        const oppNum = ev.opponent.jerseyNumber || '7';
         if (ev.yourRole === 'kicker') {
-          sceneRef.current?.setTeamColors('#2563eb', ev.opponent.jerseyColor);
+          sceneRef.current?.setTeamColors(myColor, oppColor, myNum, oppNum);
         } else {
-          sceneRef.current?.setTeamColors(ev.opponent.jerseyColor, '#2563eb');
+          sceneRef.current?.setTeamColors(oppColor, myColor, oppNum, myNum);
         }
         sceneRef.current?.resetForNextTurn(ev.yourRole);
         soundEngine.playWhistle();
@@ -354,11 +420,14 @@ export default function App() {
           keepHistory: ev.opponentKeepHistory || [],
         }));
 
+        const myColor = playerJerseyColorRef.current || '#2563eb';
+        const myNum = playerJerseyNumberRef.current || '10';
         const oppColor = opponentRef.current.jerseyColor || '#ef4444';
+        const oppNum = opponentRef.current.jerseyNumber || '7';
         if (ev.yourRole === 'kicker') {
-          sceneRef.current?.setTeamColors('#2563eb', oppColor);
+          sceneRef.current?.setTeamColors(myColor, oppColor, myNum, oppNum);
         } else {
-          sceneRef.current?.setTeamColors(oppColor, '#2563eb');
+          sceneRef.current?.setTeamColors(oppColor, myColor, oppNum, myNum);
         }
         sceneRef.current?.resetForNextTurn(ev.yourRole);
         soundEngine.playWhistle();
@@ -428,11 +497,26 @@ export default function App() {
     const client = new PvpClient(handleEvent, (isConn) => {
       setConnected(isConn);
       if (isConn) {
-        client.hello(playerNameRef.current, playerMottoRef.current, playerCountryRef.current);
+        client.hello(
+          playerNameRef.current,
+          playerMottoRef.current,
+          playerCountryRef.current,
+          playerJerseyColorRef.current,
+          playerJerseyNumberRef.current,
+          langRef.current,
+        );
         if (pendingAutoJoinRoomRef.current) {
           const code = pendingAutoJoinRoomRef.current;
           pendingAutoJoinRoomRef.current = null;
-          client.joinRoom(code, playerNameRef.current, playerMottoRef.current, playerCountryRef.current);
+          client.joinRoom(
+            code,
+            playerNameRef.current,
+            playerMottoRef.current,
+            playerCountryRef.current,
+            playerJerseyColorRef.current,
+            playerJerseyNumberRef.current,
+            langRef.current,
+          );
         }
       }
     });
@@ -468,6 +552,26 @@ export default function App() {
     soundEngine.muted = next;
   };
 
+  const syncIdentityToServer = (
+    overrides?: Partial<{
+      name: string;
+      motto: string;
+      country: string;
+      jerseyColor: string;
+      jerseyNumber: string;
+      lang: Lang;
+    }>,
+  ) => {
+    clientRef.current?.hello(
+      overrides?.name ?? playerName,
+      overrides?.motto ?? playerMotto,
+      overrides?.country ?? playerCountry,
+      overrides?.jerseyColor ?? playerJerseyColor,
+      overrides?.jerseyNumber ?? (playerJerseyNumber || '10'),
+      overrides?.lang ?? lang,
+    );
+  };
+
   const toggleLang = () => {
     soundEngine.playClick();
     const next: Lang = lang === 'en' ? 'vi' : lang === 'vi' ? 'ko' : 'en';
@@ -477,35 +581,38 @@ export default function App() {
     } catch {
       // ignore
     }
+    syncIdentityToServer({ lang: next });
   };
 
   const handleQuickMatch = () => {
     soundEngine.playClick();
     setRoomError(null);
     setHostedRoomCode(null);
-    setMatchStatusText(
-      lang === 'ko'
-        ? '실시간 PvP 매칭 큐 입장 중...'
-        : lang === 'vi'
-          ? 'Đang tìm đối thủ PvP trực tuyến...'
-          : 'Joining global PvP queue...',
-    );
+    setMatchStatusText(t.joiningQueueStatus);
     setPhase('matching');
-    clientRef.current?.quickMatch(playerName, playerMotto, playerCountry);
+    clientRef.current?.quickMatch(
+      playerName,
+      playerMotto,
+      playerCountry,
+      playerJerseyColor,
+      playerJerseyNumber || '10',
+      lang,
+    );
   };
 
   const handleCreateRoom = () => {
     soundEngine.playClick();
     setRoomError(null);
-    setMatchStatusText(
-      lang === 'ko'
-        ? '친구 초대 방 생성 중...'
-        : lang === 'vi'
-          ? 'Đang tạo phòng solo bạn bè...'
-          : 'Creating friend room...',
-    );
+    setMatchStatusText(t.creatingRoomStatus);
     setPhase('matching');
-    clientRef.current?.createRoom(playerName, playerMotto, playerCountry);
+    clientRef.current?.createRoom(
+      playerName,
+      playerMotto,
+      playerCountry,
+      playerJerseyColor,
+      playerJerseyNumber || '10',
+      lang,
+    );
   };
 
   const handleJoinRoomByCode = () => {
@@ -513,15 +620,17 @@ export default function App() {
     if (!code) return;
     soundEngine.playClick();
     setRoomError(null);
-    setMatchStatusText(
-      lang === 'ko'
-        ? `방 [${code}] 입장 중...`
-        : lang === 'vi'
-          ? `Đang vào phòng [${code}]...`
-          : `Joining room [${code}]...`,
-    );
+    setMatchStatusText(t.joiningRoomStatus(code));
     setPhase('matching');
-    clientRef.current?.joinRoom(code, playerName, playerMotto, playerCountry);
+    clientRef.current?.joinRoom(
+      code,
+      playerName,
+      playerMotto,
+      playerCountry,
+      playerJerseyColor,
+      playerJerseyNumber || '10',
+      lang,
+    );
   };
 
   const handleCancelMatch = () => {
@@ -647,7 +756,7 @@ export default function App() {
             className="blox-btn"
             style={{ padding: '9px 14px', background: '#1e293b', color: '#f8fafc', fontSize: 13 }}
             onClick={handleReturnLobby}
-            title="로비로 돌아가기"
+            title={t.returnLobbyTitle}
           >
             ⚽ BLOX PK
           </button>
@@ -783,7 +892,7 @@ export default function App() {
           )}
           {playerBubble && (
             <div className="taunt-bubble player">
-              <span style={{ fontSize: 11, color: '#0284c7', marginRight: 6 }}>나:</span>
+              <span style={{ fontSize: 11, color: '#0284c7', marginRight: 6 }}>{t.meLabel}:</span>
               {playerBubble}
             </div>
           )}
@@ -839,10 +948,10 @@ export default function App() {
                 type="button"
                 className="pattern-strip-summary"
                 onClick={() => setPatternExpanded((v) => !v)}
-                title={lang === 'ko' ? '상세 패턴 펼치기/접기' : 'Toggle detailed pattern'}
+                title={t.togglePatternTitle}
               >
                 <span className="pattern-strip-label">
-                  🧠 {playerRole === 'kicker' ? (lang === 'ko' ? '상대 수비' : 'Opp Dive') : (lang === 'ko' ? '상대 슛' : 'Opp Kick')}
+                  🧠 {playerRole === 'kicker' ? t.oppDiveShort : t.oppKickShort}
                 </span>
                 <span className="pattern-strip-pcts">
                   <span style={{ color: '#38bdf8' }}>⬅️{oppStats.left}%</span>
@@ -954,11 +1063,11 @@ export default function App() {
           <div style={{ fontSize: 15, fontWeight: 800, marginTop: 6 }}>
             {lastRound.playerRole === 'kicker'
               ? lastRound.outcome === 'goal'
-                ? '완벽하게 속였다! 득점 성공!'
-                : '앗! 상대 골키퍼에게 읽혔다!'
+                ? t.kickerGoalMsg
+                : t.kickerSavedMsg
               : lastRound.outcome === 'saved'
-                ? '기싸움 완승! 슈팅을 완벽히 막아냈다!'
-                : '아쉽다! 반대편으로 뚫렸다!'}
+                ? t.keeperSavedMsg
+                : t.keeperGoalMsg}
           </div>
         </div>
       )}
@@ -969,7 +1078,7 @@ export default function App() {
           <div className="blox-panel" style={{ padding: 28, textAlign: 'center', width: 420 }}>
             <Swords size={42} color="#38bdf8" style={{ marginBottom: 12 }} />
             <h2 style={{ margin: '0 0 8px', fontSize: 22 }}>
-              {hostedRoomCode ? '친구 대전 방 대기 중' : '실시간 PvP 매칭 중'}
+              {hostedRoomCode ? t.waitingFriendRoom : t.searchingPvp}
             </h2>
             <p style={{ margin: '0 0 16px', color: '#cbd5e1', fontSize: 14, fontWeight: 600 }}>
               {matchStatusText}
@@ -977,7 +1086,7 @@ export default function App() {
 
             {hostedRoomCode && (
               <div style={{ background: 'rgba(2,6,23,0.65)', padding: 16, borderRadius: 14, marginBottom: 16, border: '1.5px solid rgba(56,189,248,0.45)' }}>
-                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}>방 코드 (친구에게 공유)</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}>{t.roomCodeLabel}</div>
                 <div
                   style={{ fontSize: 34, fontWeight: 900, letterSpacing: '0.18em', color: '#38bdf8', margin: '6px 0 12px' }}
                   data-testid="hosted-room-code"
@@ -990,7 +1099,7 @@ export default function App() {
                   onClick={() => handleCopyRoomLink(hostedRoomCode)}
                 >
                   {copiedLink ? <Check size={16} /> : <Copy size={16} />}
-                  {copiedLink ? '초대 링크 복사 완료!' : '1초 초대 링크 복사 (?room=' + hostedRoomCode + ')'}
+                  {copiedLink ? t.inviteLinkCopied : t.copyInviteLink(hostedRoomCode)}
                 </button>
               </div>
             )}
@@ -1000,7 +1109,7 @@ export default function App() {
               style={{ padding: '10px 22px', fontSize: 13, background: '#334155', color: '#f8fafc' }}
               onClick={handleCancelMatch}
             >
-              매칭 취소
+              {t.cancelMatch}
             </button>
           </div>
         </div>
@@ -1029,7 +1138,7 @@ export default function App() {
               <div style={{ display: 'grid', gridTemplateColumns: '112px 1fr 1fr', gap: 8 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', fontWeight: 800, marginBottom: 4 }}>
-                    {lang === 'ko' ? '국가' : 'Country'}
+                    {t.countryLabel}
                   </label>
                   <select
                     className="text-input"
@@ -1038,7 +1147,7 @@ export default function App() {
                     onChange={(e) => {
                       const next = e.target.value;
                       setPlayerCountry(next);
-                      clientRef.current?.hello(playerName, playerMotto, next);
+                      syncIdentityToServer({ country: next });
                     }}
                     data-testid="country-select"
                   >
@@ -1058,7 +1167,7 @@ export default function App() {
                     value={playerName}
                     maxLength={14}
                     onChange={(e) => setPlayerName(e.target.value)}
-                    onBlur={() => clientRef.current?.hello(playerName, playerMotto, playerCountry)}
+                    onBlur={() => syncIdentityToServer()}
                     data-testid="nickname-input"
                   />
                 </div>
@@ -1071,7 +1180,100 @@ export default function App() {
                     value={playerMotto}
                     maxLength={22}
                     onChange={(e) => setPlayerMotto(e.target.value)}
-                    onBlur={() => clientRef.current?.hello(playerName, playerMotto, playerCountry)}
+                    onBlur={() => syncIdentityToServer()}
+                  />
+                </div>
+              </div>
+
+              {/* Custom Jersey Color & Number Picker */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  background: 'rgba(2,6,23,0.45)',
+                  padding: '9px 11px',
+                  borderRadius: 12,
+                }}
+                data-testid="uniform-customizer"
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800, marginRight: 2 }}>
+                    👕 {t.uniformLabel}
+                  </span>
+                  {JERSEY_PRESETS.map((hex) => {
+                    const active = playerJerseyColor.toLowerCase() === hex.toLowerCase();
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          setPlayerJerseyColor(hex);
+                          syncIdentityToServer({ jerseyColor: hex });
+                        }}
+                        aria-label={`Jersey color ${hex}`}
+                        data-testid={`jersey-color-${hex.slice(1)}`}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: '50%',
+                          background: hex,
+                          border: active ? '2.5px solid #38bdf8' : '1.5px solid rgba(255,255,255,0.35)',
+                          boxShadow: active ? '0 0 0 2px rgba(56,189,248,0.4)' : 'none',
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      />
+                    );
+                  })}
+                  <input
+                    type="color"
+                    value={playerJerseyColor}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setPlayerJerseyColor(next);
+                      syncIdentityToServer({ jerseyColor: next });
+                    }}
+                    title={t.uniformLabel}
+                    data-testid="jersey-color-custom"
+                    style={{
+                      width: 24,
+                      height: 24,
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <label
+                    htmlFor="jersey-number-input"
+                    style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}
+                  >
+                    #{t.jerseyNumberLabel}
+                  </label>
+                  <input
+                    id="jersey-number-input"
+                    className="text-input"
+                    style={{ width: 54, padding: '6px 8px', textAlign: 'center', fontWeight: 900, fontSize: 14 }}
+                    value={playerJerseyNumber}
+                    maxLength={2}
+                    inputMode="numeric"
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^0-9]/g, '').slice(0, 2);
+                      setPlayerJerseyNumber(cleaned);
+                    }}
+                    onBlur={() => {
+                      const finalNum = playerJerseyNumber || '10';
+                      setPlayerJerseyNumber(finalNum);
+                      syncIdentityToServer({ jerseyNumber: finalNum });
+                    }}
+                    data-testid="jersey-number-input"
                   />
                 </div>
               </div>
@@ -1131,18 +1333,18 @@ export default function App() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: 12, color: '#cbd5e1' }}>
                 <div style={{ background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
                   <Target size={16} color="#38bdf8" />
-                  <div style={{ fontWeight: 800, marginTop: 4 }}>10초 심리전</div>
-                  <div style={{ fontSize: 11, color: '#94a3b8' }}>실유저 패턴 + 도발</div>
+                  <div style={{ fontWeight: 800, marginTop: 4 }}>{t.feat1Title}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{t.feat1Sub}</div>
                 </div>
                 <div style={{ background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
                   <Shield size={16} color="#fbbf24" />
-                  <div style={{ fontWeight: 800, marginTop: 4 }}>3.5초 폴백</div>
-                  <div style={{ fontSize: 11, color: '#94a3b8' }}>대기 없는 즉시 대전</div>
+                  <div style={{ fontWeight: 800, marginTop: 4 }}>{t.feat2Title}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{t.feat2Sub}</div>
                 </div>
                 <div style={{ background: 'rgba(2,6,23,0.45)', padding: 10, borderRadius: 12 }}>
                   <Megaphone size={16} color="#c084fc" />
-                  <div style={{ fontWeight: 800, marginTop: 4 }}>1위 전광판</div>
-                  <div style={{ fontSize: 11, color: '#94a3b8' }}>실시간 LED 자동 반영</div>
+                  <div style={{ fontWeight: 800, marginTop: 4 }}>{t.feat3Title}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{t.feat3Sub}</div>
                 </div>
               </div>
             </div>
@@ -1221,7 +1423,7 @@ export default function App() {
                             {getFlagEmoji(entry.country)} {entry.name}
                           </div>
                           <div style={{ fontSize: 10, color: '#94a3b8' }}>
-                            {rankingTab === 'daily' ? `${entry.wins}W today` : `${entry.wins}W ${entry.losses}L`} · {entry.streak}🔥
+                            {rankingTab === 'daily' ? t.winsToday(entry.wins) : t.winsLosses(entry.wins, entry.losses)} · {entry.streak}🔥
                           </div>
                         </div>
                       </div>
@@ -1375,8 +1577,8 @@ export default function App() {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, fontWeight: 900, color: featuredSponsor.accentColor }}>
-                  <span>경기장 공식 스폰서</span>
-                  <span>방문하기 ↗</span>
+                  <span>{t.officialSponsor}</span>
+                  <span>{t.visitLink}</span>
                 </div>
                 <div style={{ fontSize: 14, fontWeight: 800, marginTop: 2 }}>{featuredSponsor.brandName}</div>
                 <div style={{ fontSize: 12, color: '#cbd5e1' }}>{featuredSponsor.tagline}</div>
