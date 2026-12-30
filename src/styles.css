@@ -567,12 +567,16 @@ body,
     font-size: 18px;
   }
   .countdown-center {
-    top: 118px;
+    top: 134px;
     gap: 4px;
   }
   .role-pill {
     font-size: 11px;
     padding: 4px 10px;
+    white-space: nowrap;
+    max-width: calc(100vw - 20px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .timer-ring {
     min-width: 82px;
