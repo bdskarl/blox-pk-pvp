@@ -167,7 +167,7 @@ export const DEFAULT_AD_BOARDS: AdBoardSlot[] = [
 ];
 
 export const INITIAL_LEADERBOARD: LeaderboardEntry[] = [
-  { rank: 1, name: 'KICK_GOD_KR', country: 'KR', elo: 1840, streak: 12, wins: 48, losses: 9, motto: '가운데만 10번 찬다', jerseyColor: '#eab308' },
+  { rank: 1, name: 'KICK_GOD_KR', country: 'KR', elo: 1840, streak: 12, wins: 48, losses: 9, motto: 'Center 10 times in a row', jerseyColor: '#eab308' },
   { rank: 2, name: 'YASHIN_BLOX', country: 'DE', elo: 1765, streak: 7, wins: 39, losses: 11, motto: 'Right side is a wall', jerseyColor: '#ef4444' },
   { rank: 3, name: 'MIND_READER', country: 'US', elo: 1690, streak: 5, wins: 31, losses: 12, motto: 'I read every move', jerseyColor: '#8b5cf6' },
   { rank: 4, name: 'SONNY_777', country: 'GB', elo: 1610, streak: 4, wins: 27, losses: 14, motto: 'Top bins only', jerseyColor: '#0ea5e9' },
